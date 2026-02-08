@@ -43,3 +43,4 @@ How large should pull requests be? (e.g., one feature, <300 lines, etc.)
 
 Signatures:
 Connor Guy
+Chung Truong
