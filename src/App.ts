@@ -50,5 +50,27 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		res.send("App is running!");
 	});
 
+	// Bulk upload data
+
+	// Retrieve upload statistics
+
+	// Search resources
+
+	// Retrieve a list of courses
+
+	// Retrieve a course
+
+	// Create or replace a course
+
+	// Remove a course
+
+	// Retrieve a list of sections for a course
+
+	// Retrieve a section for a course
+
+	// Create or replace a section for a course
+
+	// Remove a section from a course
+
 	return app;
 }
