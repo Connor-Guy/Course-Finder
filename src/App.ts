@@ -147,6 +147,19 @@ export async function createApp(config: AppConfig): Promise<Application> {
 	});
 
 	// Retrieve a course
+	app.get("/api/v1/courses/:course", async (req, res) => {
+		const courseID = req.params.course;
+
+		const coursePath = `${datadir}/${courseID}.json`;
+		if (!(await fileExists(coursePath))) {
+			notFound(res, "course", courseID);
+			return;
+		}
+
+		const content = await fs.readFile(coursePath, "utf-8");
+		const course = JSON.parse(content);
+		res.status(200).json(course);
+	});
 
 	// Create or replace a course
 	app.put("/api/v1/courses/:course", async (req, res) => {

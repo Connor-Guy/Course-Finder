@@ -34,7 +34,7 @@ describe("REST API v1", function () {
 		expect(res).to.have.property("text", "App is running!");
 	});
 
-	// Retrieve a list of courses from an organization (successful)
+	// Retrieve a list of courses (successful)
 	it("GET /api/v1/courses should respond with status OK and body list of courses in an org", async () => {
 		const c1 = await request(app)
 			.put("/api/v1/courses/cpsc210")
@@ -76,7 +76,7 @@ describe("REST API v1", function () {
 		});
 	});
 
-	// Retrieve a list of courses from an organization (BAD_REQUEST)
+	// Retrieve a list of courses (BAD_REQUEST)
 	it("GET /api/v1/courses should respond with status BAD_REQUEST and body error and params", async () => {
 		const res = await request(app).get("/api/v1/courses");
 		expect(res).to.have.property("status", BAD_REQUEST);
@@ -86,6 +86,36 @@ describe("REST API v1", function () {
 				limit: "expected an integer between 1 and 5000",
 				offset: "expected an integer >= 0"
 			}
+		});
+	});
+
+	// Retrieve a course (successful)
+	it("GET /api/v1/courses/{course} should respond with status OK and body course data", async () => {
+		await request(app)
+			.put("/api/v1/courses/cpsc210")
+			.send({ title: "Software Construction", dept: "Computer Science", code: "210" });
+
+		const res2 = await request(app).get("/api/v1/courses/cpsc210");
+		expect(res2).to.have.property("status", OK);
+		expect(res2).to.have.deep.property("body", {
+			id: "cpsc210",
+			title: "Software Construction",
+			dept: "Computer Science",
+			code: "210",
+			links: {
+				self: "/api/v1/courses/cpsc210",
+				sections: "/api/v1/courses/cpsc210/sections",
+			},
+		});
+	});
+
+	// Retrieve a course (not found)
+	it("GET /api/v1/courses/{course} should respond with status NOT_FOUND and body error and message", async () => {
+		const res = await request(app).get("/api/v1/courses/cpcs210");
+		expect(res).to.have.property("status", NOT_FOUND);
+		expect(res).to.have.deep.property("body", {
+			error: "Not found",
+			message: "no course with id 'cpcs210'",
 		});
 	});
 
