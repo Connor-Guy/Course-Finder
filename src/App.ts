@@ -133,6 +133,8 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			courses.push(JSON.parse(content));
 		}
 
+		courses.sort((a, b) => String(a.id).localeCompare(String(b.id)));
+
 		const total = courses.length;
 		const items = courses.slice(offsetNum, offsetNum + limitNum);
 
