@@ -86,9 +86,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		const params: Record<string, string> = {};
 
 		const files = await fs.readdir(datadir);
-		const courseFiles = files
-			.filter((f) => f.endsWith(".json") && f.split(".").length === 2)
-			.sort();
+		const courseFiles = files.filter((f) => f.endsWith(".json") && f.split(".").length === 2).sort();
 
 		const noCourses = courseFiles.length === 0;
 
@@ -105,20 +103,12 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 		if (
 			limitRaw !== undefined &&
-			(typeof limitRaw !== "string" ||
-				!Number.isInteger(limitNum) ||
-				limitNum < 1 ||
-				limitNum > 5000)
+			(typeof limitRaw !== "string" || !Number.isInteger(limitNum) || limitNum < 1 || limitNum > 5000)
 		) {
 			params.limit = "expected an integer between 1 and 5000";
 		}
 
-		if (
-			offsetRaw !== undefined &&
-			(typeof offsetRaw !== "string" ||
-				!Number.isInteger(offsetNum) ||
-				offsetNum < 0)
-		) {
+		if (offsetRaw !== undefined && (typeof offsetRaw !== "string" || !Number.isInteger(offsetNum) || offsetNum < 0)) {
 			params.offset = "expected an integer >= 0";
 		}
 
@@ -225,7 +215,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		let sectionCount = 0;
 		try {
 			const entries = await fs.readdir(sectionsDir, { withFileTypes: true });
-			sectionCount = entries.filter(e => e.isFile() && e.name.endsWith(".json")).length;
+			sectionCount = entries.filter((e) => e.isFile() && e.name.endsWith(".json")).length;
 			await fs.rm(sectionsDir, { recursive: true, force: true });
 		} catch {
 			sectionCount = 0;
@@ -241,7 +231,6 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			sections: sectionCount,
 		});
 	});
-
 
 	// Retrieve a list of sections for a course
 

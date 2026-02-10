@@ -72,7 +72,7 @@ describe("REST API v1", function () {
 						sections: "/api/v1/courses/cpsc310/sections",
 					},
 				},
-			]
+			],
 		});
 	});
 
@@ -84,8 +84,8 @@ describe("REST API v1", function () {
 			error: "Invalid request parameters",
 			params: {
 				limit: "expected an integer between 1 and 5000",
-				offset: "expected an integer >= 0"
-			}
+				offset: "expected an integer >= 0",
+			},
 		});
 	});
 
@@ -238,5 +238,3 @@ describe("REST API v1", function () {
 		});
 	});
 });
-
-
