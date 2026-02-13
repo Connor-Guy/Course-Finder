@@ -78,7 +78,7 @@ describe("REST API v1", function () {
 
 	// Retrieve a list of courses (BAD_REQUEST)
 	it("GET /api/v1/courses should respond with status BAD_REQUEST and body error and params", async () => {
-		const res = await request(app).get("/api/v1/courses");
+		const res = await request(app).get("/api/v1/courses").query({ limit: -1, offset: -1 });
 		expect(res).to.have.property("status", BAD_REQUEST);
 		expect(res).to.have.deep.property("body", {
 			error: "Invalid request parameters",
@@ -235,6 +235,407 @@ describe("REST API v1", function () {
 		expect(res2).to.have.deep.property("body", {
 			error: "Not found",
 			message: "no course with id 'cpsc310'",
+		});
+	});
+
+	// Retrieve a list of sections for a course in an organization (successful)
+	it("GET /api/v1/courses/{course}/sections should respond with status OK and body section data", async () => {
+		const res2 = await request(app)
+			.put("/api/v1/courses/cpsc310")
+			.send({ title: "Introduction to Software Engineering", dept: "Computer Science", code: "310" });
+		expect(res2).to.have.property("status", CREATED);
+		expect(res2).to.have.deep.property("body", {
+			id: "cpsc310",
+			title: "Introduction to Software Engineering",
+			dept: "Computer Science",
+			code: "310",
+			links: {
+				self: "/api/v1/courses/cpsc310",
+				sections: "/api/v1/courses/cpsc310/sections",
+			},
+		});
+
+		await request(app)
+			.put("/api/v1/courses/cpsc310/sections/21w201")
+			.send({ instructor: "holmes, reid", year: 2021, avg: 76.4, pass: 167, fail: 3, audit: 1 });
+		await request(app)
+			.put("/api/v1/courses/cpsc310/sections/21w202")
+			.send({ instructor: "bradley, nick", year: 2021, avg: 77.1, pass: 172, fail: 1, audit: 0 });
+		const res3 = await request(app).get("/api/v1/courses/cpsc310/sections");
+		expect(res3).to.have.property("status", OK);
+		expect(res3).to.have.deep.property("body", {
+			total: 2,
+			limit: 100,
+			offset: 0,
+			items: [
+				{
+					id: "21w201",
+					instructor: "holmes, reid",
+					year: 2021,
+					avg: 76.4,
+					pass: 167,
+					fail: 3,
+					audit: 1,
+					links: {
+						self: "/api/v1/courses/cpsc310/sections/21w201",
+						course: "/api/v1/courses/cpsc310",
+					},
+				},
+				{
+					id: "21w202",
+					instructor: "bradley, nick",
+					year: 2021,
+					avg: 77.1,
+					pass: 172,
+					fail: 1,
+					audit: 0,
+					links: {
+						self: "/api/v1/courses/cpsc310/sections/21w202",
+						course: "/api/v1/courses/cpsc310",
+					},
+				},
+			],
+		});
+	});
+
+	// Retrieve a list of sections for a course in an organization (not found)
+	it("GET /api/v1/courses/{course}/sections should respond with status NOT_FOUND and error and message", async () => {
+		const res = await request(app).get("/api/v1/courses/cspc310/sections");
+		expect(res).to.have.property("status", NOT_FOUND);
+		expect(res).to.have.deep.property("body", {
+			error: "Not found",
+			message: "no course with id 'cspc310'",
+		});
+	});
+
+	// Retrieve a list of courses (BAD_REQUEST)
+	it("GET /api/v1/courses/{course}/sections should respond with status BAD_REQUEST and body error and params", async () => {
+		const res2 = await request(app)
+			.put("/api/v1/courses/cpsc310")
+			.send({ title: "Introduction to Software Engineering", dept: "Computer Science", code: "310" });
+		expect(res2).to.have.property("status", CREATED);
+		expect(res2).to.have.deep.property("body", {
+			id: "cpsc310",
+			title: "Introduction to Software Engineering",
+			dept: "Computer Science",
+			code: "310",
+			links: {
+				self: "/api/v1/courses/cpsc310",
+				sections: "/api/v1/courses/cpsc310/sections",
+			},
+		});
+
+		await request(app)
+			.put("/api/v1/courses/cpsc310/sections/21w201")
+			.send({ instructor: "holmes, reid", year: 2021, avg: 76.4, pass: 167, fail: 3, audit: 1 });
+		await request(app)
+			.put("/api/v1/courses/cpsc310/sections/21w202")
+			.send({ instructor: "bradley, nick", year: 2021, avg: 77.1, pass: 172, fail: 1, audit: 0 });
+
+		const res = await request(app).get("/api/v1/courses/cpsc310/sections").query({ limit: -1, offset: -1 });
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res).to.have.deep.property("body", {
+			error: "Invalid request parameters",
+			params: {
+				limit: "expected an integer between 1 and 5000",
+				offset: "expected an integer >= 0",
+			},
+		});
+	});
+
+	// Retrieve a section for a course in an organization (successful)
+	it("GET /api/v1/courses/{course}/sections/{section} should respond with status OK and body section data", async () => {
+		const res2 = await request(app)
+			.put("/api/v1/courses/cpsc310")
+			.send({ title: "Introduction to Software Engineering", dept: "Computer Science", code: "310" });
+		expect(res2).to.have.property("status", CREATED);
+		expect(res2).to.have.deep.property("body", {
+			id: "cpsc310",
+			title: "Introduction to Software Engineering",
+			dept: "Computer Science",
+			code: "310",
+			links: {
+				self: "/api/v1/courses/cpsc310",
+				sections: "/api/v1/courses/cpsc310/sections",
+			},
+		});
+
+		await request(app)
+			.put("/api/v1/courses/cpsc310/sections/21w201")
+			.send({ instructor: "holmes, reid", year: 2021, avg: 76.4, pass: 167, fail: 3, audit: 1 });
+		const res3 = await request(app).get("/api/v1/courses/cpsc310/sections/21w201");
+		expect(res3).to.have.property("status", OK);
+		expect(res3).to.have.deep.property("body", {
+			id: "21w201",
+			instructor: "holmes, reid",
+			year: 2021,
+			avg: 76.4,
+			pass: 167,
+			fail: 3,
+			audit: 1,
+			links: {
+				self: "/api/v1/courses/cpsc310/sections/21w201",
+				course: "/api/v1/courses/cpsc310",
+			},
+		});
+	});
+
+	// Retrieve a list of sections for a course in an organization (not found)
+	it("GET /api/v1/orgs/{org}/courses/{course}/sections/{section} should respond with status NOT_FOUND and error and message", async () => {
+		const res = await request(app).get("/api/v1/courses/cs310/sections/21w201");
+		expect(res).to.have.property("status", NOT_FOUND);
+		expect(res).to.have.deep.property("body", {
+			error: "Not found",
+			message: "no course with id 'cs310'",
+		});
+
+		const res2 = await request(app)
+			.put("/api/v1/courses/cpsc310")
+			.send({ title: "Introduction to Software Engineering", dept: "Computer Science", code: "310" });
+		expect(res2).to.have.property("status", CREATED);
+		expect(res2).to.have.deep.property("body", {
+			id: "cpsc310",
+			title: "Introduction to Software Engineering",
+			dept: "Computer Science",
+			code: "310",
+			links: {
+				self: "/api/v1/courses/cpsc310",
+				sections: "/api/v1/courses/cpsc310/sections",
+			},
+		});
+
+		const res3 = await request(app).get("/api/v1/courses/cpsc310/sections/21w201");
+		expect(res3).to.have.property("status", NOT_FOUND);
+		expect(res3).to.have.deep.property("body", {
+			error: "Not found",
+			message: "no section with id '21w201'",
+		});
+	});
+
+	// Create or replace a section for a course in an organization (create successful)
+	it("PUT /api/v1/courses/{course}/sections/{section} should respond with status CREATED and body section data", async () => {
+		const res2 = await request(app)
+			.put("/api/v1/courses/cpsc310")
+			.send({ title: "Introduction to Software Engineering", dept: "Computer Science", code: "310" });
+		expect(res2).to.have.property("status", CREATED);
+		expect(res2).to.have.deep.property("body", {
+			id: "cpsc310",
+			title: "Introduction to Software Engineering",
+			dept: "Computer Science",
+			code: "310",
+			links: {
+				self: "/api/v1/courses/cpsc310",
+				sections: "/api/v1/courses/cpsc310/sections",
+			},
+		});
+
+		const res3 = await request(app)
+			.put("/api/v1/courses/cpsc310/sections/21w201")
+			.send({ instructor: "holmes, reid", year: 2021, avg: 76.4, pass: 167, fail: 3, audit: 1 });
+		expect(res3).to.have.property("status", CREATED);
+		expect(res3).to.have.deep.property("body", {
+			id: "21w201",
+			instructor: "holmes, reid",
+			year: 2021,
+			avg: 76.4,
+			pass: 167,
+			fail: 3,
+			audit: 1,
+			links: {
+				self: "/api/v1/courses/cpsc310/sections/21w201",
+				course: "/api/v1/courses/cpsc310",
+			},
+		});
+	});
+
+	// Create or replace a section for a course in an organization (update successful)
+	it("PUT /api/v1/courses/{course}/sections/{section} should respond with status NO_CONTENT and body no section data", async () => {
+		const res2 = await request(app)
+			.put("/api/v1/courses/cpsc310")
+			.send({ title: "Introduction to Software Engineering", dept: "Computer Science", code: "310" });
+		expect(res2).to.have.property("status", CREATED);
+		expect(res2).to.have.deep.property("body", {
+			id: "cpsc310",
+			title: "Introduction to Software Engineering",
+			dept: "Computer Science",
+			code: "310",
+			links: {
+				self: "/api/v1/courses/cpsc310",
+				sections: "/api/v1/courses/cpsc310/sections",
+			},
+		});
+
+		const res3 = await request(app)
+			.put("/api/v1/courses/cpsc310/sections/21w201")
+			.send({ instructor: "holmes, reid", year: 2021, avg: 76.4, pass: 167, fail: 3, audit: 1 });
+		expect(res3).to.have.property("status", CREATED);
+		expect(res3).to.have.deep.property("body", {
+			id: "21w201",
+			instructor: "holmes, reid",
+			year: 2021,
+			avg: 76.4,
+			pass: 167,
+			fail: 3,
+			audit: 1,
+			links: {
+				self: "/api/v1/courses/cpsc310/sections/21w201",
+				course: "/api/v1/courses/cpsc310",
+			},
+		});
+
+		const res4 = await request(app)
+			.put("/api/v1/courses/cpsc310/sections/21w201")
+			.send({ instructor: "chung, truong", year: 2021, avg: 76.4, pass: 167, fail: 3, audit: 1 });
+		expect(res4).to.have.property("status", NO_CONTENT);
+		expect(res4).to.have.deep.property("body", {});
+	});
+
+	// Create or replace a section for a course in an organization (not found)
+	it("PUT /api/v1/courses/{course}/sections/{section} should respond with status NOT_FOUND and error and message", async () => {
+		const res = await request(app)
+			.put("/api/v1/courses/cpsc310/sections/21w201")
+			.send({ instructor: "chung, truong", year: 2021, avg: 76.4, pass: 167, fail: 3, audit: 1 });
+		expect(res).to.have.property("status", NOT_FOUND);
+		expect(res).to.have.deep.property("body", {
+			error: "Not found",
+			message: "no course with id 'cpsc310'",
+		});
+	});
+
+	// Create or replace a section for a course in an organization (validation error)
+	it("PUT /api/v1/courses/{course}/sections/{section} should respond with status UNPROCESSABLE_ENTITY and error and message", async () => {
+		const res2 = await request(app)
+			.put("/api/v1/courses/cpsc310")
+			.send({ title: "Introduction to Software Engineering", dept: "Computer Science", code: "310" });
+		expect(res2).to.have.property("status", CREATED);
+		expect(res2).to.have.deep.property("body", {
+			id: "cpsc310",
+			title: "Introduction to Software Engineering",
+			dept: "Computer Science",
+			code: "310",
+			links: {
+				self: "/api/v1/courses/cpsc310",
+				sections: "/api/v1/courses/cpsc310/sections",
+			},
+		});
+
+		const res3 = await request(app).put("/api/v1/courses/cpsc310/sections/21w201").send({});
+		expect(res3).to.have.property("status", UNPROCESSABLE_ENTITY);
+		expect(res3).to.have.deep.property("body", {
+			error: "Validation failed",
+			fields: {
+				instructor: "required but missing",
+				year: "required but missing",
+				avg: "required but missing",
+				pass: "required but missing",
+				fail: "required but missing",
+				audit: "required but missing",
+			},
+		});
+
+		const res4 = await request(app)
+			.put("/api/v1/courses/cpsc310/sections/21w202")
+			.send({ instructor: 555, year: 1800, avg: 500, pass: -1, fail: -1, audit: -1 });
+		expect(res4).to.have.property("status", UNPROCESSABLE_ENTITY);
+		expect(res4).to.have.deep.property("body", {
+			error: "Validation failed",
+			fields: {
+				instructor: "expected a string",
+				year: "expected a number between 1900 and 2099",
+				avg: "expected a number between 0 and 100",
+				pass: "expected a number >= 0",
+				fail: "expected a number >= 0",
+				audit: "expected a number >= 0",
+			},
+		});
+
+		const res5 = await request(app)
+			.put("/api/v1/courses/cpsc310/sections/21w202")
+			.send({ year: 1800, avg: 500, fail: -1 });
+		expect(res5).to.have.property("status", UNPROCESSABLE_ENTITY);
+		expect(res5).to.have.deep.property("body", {
+			error: "Validation failed",
+			fields: {
+				instructor: "required but missing",
+				year: "expected a number between 1900 and 2099",
+				avg: "expected a number between 0 and 100",
+				pass: "required but missing",
+				fail: "expected a number >= 0",
+				audit: "required but missing",
+			},
+		});
+	});
+
+	// Remove a section from a course within an organization (successful)
+	it("DELETE /api/v1/courses/{course}/sections/{section} should respond with status OK and body section data", async () => {
+		const res2 = await request(app)
+			.put("/api/v1/courses/cpsc310")
+			.send({ title: "Introduction to Software Engineering", dept: "Computer Science", code: "310" });
+		expect(res2).to.have.property("status", CREATED);
+		expect(res2).to.have.deep.property("body", {
+			id: "cpsc310",
+			title: "Introduction to Software Engineering",
+			dept: "Computer Science",
+			code: "310",
+			links: {
+				self: "/api/v1/courses/cpsc310",
+				sections: "/api/v1/courses/cpsc310/sections",
+			},
+		});
+
+		const res3 = await request(app)
+			.put("/api/v1/courses/cpsc310/sections/21w201")
+			.send({ instructor: "holmes, reid", year: 2021, avg: 76.4, pass: 167, fail: 3, audit: 1 });
+		expect(res3).to.have.property("status", CREATED);
+		expect(res3).to.have.deep.property("body", {
+			id: "21w201",
+			instructor: "holmes, reid",
+			year: 2021,
+			avg: 76.4,
+			pass: 167,
+			fail: 3,
+			audit: 1,
+			links: {
+				self: "/api/v1/courses/cpsc310/sections/21w201",
+				course: "/api/v1/courses/cpsc310",
+			},
+		});
+
+		const res4 = await request(app).delete("/api/v1/courses/cpsc310/sections/21w201");
+		expect(res4).to.have.property("status", OK);
+		expect(res4).to.have.deep.property("body", {
+			id: "21w201",
+			instructor: "holmes, reid",
+			year: 2021,
+			avg: 76.4,
+			pass: 167,
+			fail: 3,
+			audit: 1,
+		});
+	});
+
+	// Remove a section from a course within an organization (not found)
+	it("DELETE /api/v1/courses/{course}/sections/{section} should respond with status NOT_FOUND and error and message", async () => {
+		const res2 = await request(app)
+			.put("/api/v1/courses/cpsc310")
+			.send({ title: "Introduction to Software Engineering", dept: "Computer Science", code: "310" });
+		expect(res2).to.have.property("status", CREATED);
+		expect(res2).to.have.deep.property("body", {
+			id: "cpsc310",
+			title: "Introduction to Software Engineering",
+			dept: "Computer Science",
+			code: "310",
+			links: {
+				self: "/api/v1/courses/cpsc310",
+				sections: "/api/v1/courses/cpsc310/sections",
+			},
+		});
+
+		const res3 = await request(app).delete("/api/v1/courses/cpsc310/sections/21w201");
+		expect(res3).to.have.property("status", NOT_FOUND);
+		expect(res3).to.have.deep.property("body", {
+			error: "Not found",
+			message: "no section with id '21w201'",
 		});
 	});
 });
