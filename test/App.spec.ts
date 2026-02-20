@@ -1,6 +1,6 @@
-import fs from "fs/promises";
+import * as fs from "node:fs/promises";
 import { expect } from "chai";
-import request from "supertest";
+import request = require("supertest");
 import { StatusCodes } from "http-status-codes";
 import { Application, createApp } from "../src/App";
 
