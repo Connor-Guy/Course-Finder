@@ -296,7 +296,62 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			await writeDatasets(all);
 		}
 	}
+
 	// Bulk upload data
+	app.post("/api/v1/datasets", upload.single("archive"), async (req, res) => {
+		const kind = req.body?.kind;
+		if (typeof kind !== "string" || kind.trim() === "") {
+			badRequest(res, "missing or invalid kind");
+			return;
+		}
+
+		if (kind !== "course_offerings") {
+			badRequest(res, "unsupported kind");
+			return;
+		}
+
+		if (!req.file || !req.file.buffer) {
+			badRequest(res, "missing archive file");
+			return;
+		}
+
+		const id = newDatasetId();
+
+		const all = await readDatasets();
+
+		all[id] = {
+			id,
+			kind,
+			status: "processing",
+			createdAt: new Date().toISOString(),
+			coursesAdded: 0,
+			coursesModified: 0,
+			sectionsAdded: 0,
+			sectionsModified: 0,
+		};
+		await writeDatasets(all);
+
+		res.status(202).json({
+			id,
+			status: "processing",
+			kind: "course_offerings",
+			message: "Dataset accepted for processing",
+		});
+
+		void processCourseOfferringsZip(id, req.file.buffer);
+	});
+
+	app.get("/api/v1/datasets", async (_req, res) => {
+		const all = await readDatasets();
+		const records = Object.values(all);
+
+		res.status(200).json({
+			total: records.length,
+			processing: records.filter((r) => r.status === "processing").length,
+			completed: records.filter((r) => r.status === "completed").length,
+			failed: records.filter((r) => r.status === "failed").length,
+		});
+	});
 
 	// Retrieve upload statistics
 
@@ -643,86 +698,6 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			pass: section.pass,
 			fail: section.fail,
 			audit: section.audit,
-		});
-	});
-
-	app.post("/api/v1/datasets", upload.single("archive"), async (req, res) => {
-		const kind = req.body?.kind;
-		if (typeof kind !== "string" || kind.trim() === "") {
-			badRequest(res, "missing or invalid kind");
-			return;
-		}
-
-		if (kind !== "course_offerings") {
-			badRequest(res, "unsupported kind");
-			return;
-		}
-
-		if (!req.file || !req.file.buffer) {
-			badRequest(res, "missing archive file");
-			return;
-		}
-
-		const id = newDatasetId();
-
-		const all = await readDatasets();
-
-		all[id] = {
-			id,
-			kind,
-			status: "processing",
-			createdAt: new Date().toISOString(),
-			coursesAdded: 0,
-			coursesModified: 0,
-			sectionsAdded: 0,
-			sectionsModified: 0,
-		};
-		await writeDatasets(all);
-
-		res.status(200).json({
-			id,
-			status: "processing",
-			links: {
-				self: `/api/v1/datasets/${id}`,
-			},
-		});
-
-		void processCourseOfferringsZip(id, req.file.buffer);
-	});
-
-	app.get("/api/v1/datasets", async (_req, res) => {
-		const all = await readDatasets();
-		const records = Object.values(all);
-
-		res.status(200).json({
-			total: records.length,
-			processing: records.filter((r) => r.status === "processing").length,
-			completed: records.filter((r) => r.status === "completed").length,
-			failed: records.filter((r) => r.status === "failed").length,
-		});
-	});
-
-	app.get("/api/v1/datasets/:id", async (req, res) => {
-		const id = req.params.id;
-		const all = await readDatasets();
-		const rec = all[id];
-
-		if (!rec) {
-			datasetNotFound(res, id);
-			return;
-		}
-
-		res.status(200).json({
-			id: rec.id,
-			kind: rec.kind,
-			status: rec.status,
-			createdAt: rec.createdAt,
-			completedAt: rec.completedAt ?? null,
-			error: rec.error ?? null,
-			coursesAdded: rec.coursesAdded,
-			coursesModified: rec.coursesModified,
-			sectionsAdded: rec.sectionsAdded,
-			sectionsModified: rec.sectionsModified,
 		});
 	});
 

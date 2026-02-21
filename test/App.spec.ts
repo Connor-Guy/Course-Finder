@@ -3,11 +3,13 @@ import { expect } from "chai";
 import request = require("supertest");
 import { StatusCodes } from "http-status-codes";
 import { Application, createApp } from "../src/App";
+import JSZip from "jszip";
 
 const {
 	OK, // 200
 	// Other common codes are:
 	CREATED, // 201
+	ACCEPTED, // 202
 	NO_CONTENT, // 204
 	BAD_REQUEST, // 400
 	NOT_FOUND, // 404
@@ -32,6 +34,118 @@ describe("REST API v1", function () {
 		const res = await request(app).get("/api");
 		expect(res).to.have.property("status", OK);
 		expect(res).to.have.property("text", "App is running!");
+	});
+
+	// Bulk upload data
+	it("POST /api/v1/datasets should bulk upload course_offerings zip and create course + sections", async () => {
+		// Build a zip archive (your code reads ALL files, does not require courses/ folder)
+		const zip = new JSZip();
+		zip.file(
+			"courses/data.json",
+			JSON.stringify({
+				result: [
+					{
+						Subject: "CPSC",
+						Course: "310",
+						Title: "Intro to SE",
+						Professor: "holmes, reid",
+						Year: "2021",
+						Session: "w",
+						Section: "201",
+						Avg: 76.4,
+						Pass: 167,
+						Fail: 3,
+						Audit: 1,
+					},
+					{
+						Subject: "CPSC",
+						Course: "310",
+						Title: "Intro to SE (updated title)",
+						Professor: "bradley, nick",
+						Year: "2021",
+						Session: "w",
+						Section: "202",
+						Avg: 77.1,
+						Pass: 172,
+						Fail: 1,
+						Audit: 0,
+					},
+				],
+			})
+		);
+
+		const archive = await zip.generateAsync({ type: "nodebuffer" });
+
+		// Upload dataset (multipart)
+		const up = await request(app)
+			.post("/api/v1/datasets")
+			.field("kind", "course_offerings")
+			.attach("archive", archive, "courses.zip");
+
+		// Your code returns 200 (not 202) and this body shape
+		expect(up).to.have.property("status", OK);
+		expect(up.body).to.have.property("status", "processing");
+		expect(up.body).to.have.property("id").that.is.a("string");
+		expect(up.body).to.have.nested.property("links.self");
+
+		const id = up.body.id as string;
+
+		// Poll dataset status until completed/failed
+		let st = await request(app).get(`/api/v1/datasets/${id}`);
+		expect(st).to.have.property("status", OK);
+
+		for (let i = 0; i < 60 && st.body.status === "processing"; i++) {
+			await new Promise((r) => setTimeout(r, 25));
+			st = await request(app).get(`/api/v1/datasets/${id}`);
+			expect(st).to.have.property("status", OK);
+		}
+
+		expect(st.body.status).to.not.equal("processing");
+		if (st.body.status === "failed") {
+			expect.fail(`dataset processing failed: ${st.body.error}`);
+		}
+		expect(st.body.status).to.equal("completed");
+
+		// Your code normalizes course id to lowercase "cpsc310"
+		const courseRes = await request(app).get("/api/v1/courses/cpsc310");
+		expect(courseRes).to.have.property("status", OK);
+
+		// Title should be from the "most recent" row you processed (your loop overwrites)
+		expect(courseRes.body).to.deep.equal({
+			id: "cpsc310",
+			title: "Intro to SE (updated title)",
+			dept: "CPSC",
+			code: "310",
+			links: {
+				self: "/api/v1/courses/cpsc310",
+				sections: "/api/v1/courses/cpsc310/sections",
+			},
+		});
+
+		// Sections: your code creates section id = yy + session + section => "21w201", "21w202"
+		const sectionsRes = await request(app).get("/api/v1/courses/cpsc310/sections");
+		expect(sectionsRes).to.have.property("status", OK);
+
+		expect(sectionsRes.body).to.have.property("total", 2);
+		expect(sectionsRes.body.items).to.be.an("array");
+
+		const ids = sectionsRes.body.items.map((s: any) => s.id);
+		expect(ids).to.deep.equal(["21w201", "21w202"]);
+
+		const s201 = sectionsRes.body.items.find((s: any) => s.id === "21w201");
+		expect(s201).to.deep.equal({
+			id: "21w201",
+			instructor: "holmes, reid",
+			year: 2021,
+			avg: 76.4,
+			pass: 167,
+			fail: 3,
+			audit: 1,
+			links: {
+				self: "/api/v1/courses/cpsc310/sections/21w201",
+				course: "/api/v1/courses/cpsc310",
+			},
+		});
 	});
 
 	// Retrieve a list of courses (successful)
