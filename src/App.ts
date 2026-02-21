@@ -355,6 +355,30 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 	// Retrieve upload statistics
 
+	app.get("/api/v1/datasets/:id", async (req, res) => {
+		const id = req.params.id;
+		const all = await readDatasets();
+		const rec = all[id];
+
+		if (!rec) {
+			datasetNotFound(res, id);
+			return;
+		}
+
+		res.status(200).json({
+			id: rec.id,
+			kind: rec.kind,
+			status: rec.status,
+			createdAt: rec.createdAt,
+			completedAt: rec.completedAt ?? null,
+			error: rec.error ?? null,
+			coursesAdded: rec.coursesAdded,
+			coursesModified: rec.coursesModified,
+			sectionsAdded: rec.sectionsAdded,
+			sectionsModified: rec.sectionsModified,
+		});
+	});
+
 	// Search resources
 
 	// Retrieve a list of courses
