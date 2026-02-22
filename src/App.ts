@@ -78,21 +78,13 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 	//Helpers for dataset
 
-	type DatasetStatus = "processing" | "completed" | "failed";
-
 	type DatasetRecord = {
 		id: string;
-		kind: string;
-		status: DatasetStatus;
-		createdAt: string;
-		completedAt?: string;
-		error?: string;
-
-		coursesAdded: number;
-		coursesModified: number;
-		sectionsAdded: number;
-		sectionsModified: number;
+		kind: "course_offerings";
+		status: "processing" | "completed" | "failed";
+		message?: string; // for failed messages too
 	};
+
 
 	const DATASET_FILE = `${datadir}/datasets.json`;
 
@@ -115,10 +107,6 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		return `ds_${Date.now()}_${Math.floor(Math.random() * 1e9)}`;
 	}
 
-	function badRequest(res: express.Response, message: string) {
-		res.status(400).json({ error: "Invalid request", message });
-	}
-
 	function datasetNotFound(res: express.Response, id: string) {
 		res.status(404).json({
 			error: "Not found",
@@ -126,231 +114,244 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		});
 	}
 
-	function normalizeCourseId(subject: unknown, code: unknown): string | null {
-		if (typeof subject !== "string" || typeof code !== "string") return null;
-		const s = subject.trim().toLowerCase();
-		const c = code.trim().toLowerCase();
-		if (!s || !c) return null;
-		return `${s}${c}`;
-	}
-
-	function normalizeSectionId(year: unknown, session: unknown, section: unknown): string | null {
-		if (typeof year !== "string" && typeof year !== "number") return null;
-		if (typeof session !== "string") return null;
-		if (typeof section !== "string" && typeof section !== "number") return null;
-
-		const yNum = typeof year === "number" ? year : Number(year);
-		if (!Number.isInteger(yNum)) return null;
-
-		const yy = String(yNum).slice(-2);
-		const sess = session.trim().toLowerCase();
-		const sec = String(section).trim();
-
-		if (!yy || !sess || !sec) return null;
-		return `${yy}${sess}${sec}`;
-	}
-
-	function numOrNull(x: unknown): number | null {
-		if (typeof x === "number" && Number.isFinite(x)) return x;
-		if (typeof x === "string" && x.trim() !== "" && Number.isFinite(Number(x))) return Number(x);
-		return null;
-	}
-
-	async function loadJsonIfExists(path: string): Promise<any | null> {
-		try {
-			const raw = await fs.readFile(path, "utf-8");
-			return JSON.parse(raw);
-		} catch {
-			return null;
-		}
-	}
-
 	async function processCourseOfferringsZip(datasetId: string, zipBuffer: Buffer): Promise<void> {
 		const all = await readDatasets();
 		const rec = all[datasetId];
-
 		if (!rec) return;
 
+		const save = async () => {
+			all[datasetId] = rec;
+			await writeDatasets(all);
+		};
+
+		const toNum = (x: unknown): number | null => {
+			if (typeof x === "number" && Number.isFinite(x)) return x;
+			if (typeof x === "string" && x.trim() !== "" && Number.isFinite(Number(x))) return Number(x);
+			return null;
+		};
+
+		// 1) Validate zip format
+		let zip: JSZip;
 		try {
-			const zip = await JSZip.loadAsync(zipBuffer);
-			const fileNames = Object.keys(zip.files).filter((name) => !zip.files[name].dir);
+			zip = await JSZip.loadAsync(zipBuffer);
+		} catch {
+			rec.status = "failed";
+			rec.message = "Data is not in a valid zip format";
+			await save();
+			return;
+		}
 
-			for (const name of fileNames) {
-				const file = zip.files[name];
-				const text = await file.async("string");
+		// 2) Check for courses/ directory
+		const courseFiles = Object.keys(zip.files).filter(
+			(name) => name.startsWith("courses/") && !zip.files[name].dir
+		);
 
-				let parsed: any;
-				try {
-					parsed = JSON.parse(text);
-				} catch {
-					throw new Error(`invalid JSON in '${name}'`);
+		if (courseFiles.length === 0) {
+			rec.status = "failed";
+			rec.message = "Missing root courses directory";
+			await save();
+			return;
+		}
+
+		// Collect valid offerings (skip bad JSON and missing result files)
+		type Offering = {
+			id: string;
+			Course: string;
+			Title: string;
+			Professor: string;
+			Subject: string;
+			Section: string;
+			Year: string;
+			Avg: number;
+			Pass: number;
+			Fail: number;
+			Audit: number;
+		};
+
+		const offerings: Offering[] = [];
+
+		for (const name of courseFiles) {
+			const text = await zip.files[name].async("string");
+
+			let parsed: any;
+			try {
+				parsed = JSON.parse(text);
+			} catch {
+				continue; // spec: skip invalid JSON file
+			}
+
+			if (!Array.isArray(parsed?.result)) {
+				continue; // spec: skip file missing result
+			}
+
+			for (const row of parsed.result) {
+				// required fields present & correct type
+				if (
+					typeof row?.id !== "string" ||
+					typeof row?.Course !== "string" ||
+					typeof row?.Title !== "string" ||
+					typeof row?.Professor !== "string" ||
+					typeof row?.Subject !== "string" ||
+					typeof row?.Section !== "string" ||
+					typeof row?.Year !== "string"
+				) {
+					continue;
 				}
 
-				const results = parsed?.result;
-				if (!Array.isArray(results)) {
-					throw new Error(`missing or invalid 'result' array in '${name}'`);
-				}
+				const avg = toNum(row.Avg);
+				const pass = toNum(row.Pass);
+				const fail = toNum(row.Fail);
+				const audit = toNum(row.Audit);
+				if (avg === null || pass === null || fail === null || audit === null) continue;
 
-				for (const row of results) {
-					const subject = row?.Subject;
-					const courseCode = row?.Course;
-					const title = row?.Title;
-					const yearRaw = row?.Year;
-					const session = row?.Session;
-					const sectionNum = row?.Section;
-					const prof = row?.Professor;
+				offerings.push({
+					id: row.id,
+					Course: row.Course,
+					Title: row.Title,
+					Professor: row.Professor,
+					Subject: row.Subject,
+					Section: row.Section,
+					Year: row.Year,
+					Avg: avg,
+					Pass: pass,
+					Fail: fail,
+					Audit: audit,
+				});
+			}
+		}
 
-					const avgRaw = row?.Avg;
-					const passRaw = row?.Pass;
-					const failRaw = row?.Fail;
-					const auditRaw = row?.Audit;
-					const courseId = normalizeCourseId(subject, courseCode);
-					if (!courseId) continue;
+		// Courses first
+		for (const o of offerings) {
+			const courseId = `${o.Subject}${o.Course}`; // spec: Subject + Course
+			const coursePath = `${datadir}/${courseId}.json`;
 
-					const yearNum = numOrNull(yearRaw);
-					const sectionId = normalizeSectionId(yearRaw, session, sectionNum);
+			let existing: any = null;
+			try {
+				existing = JSON.parse(await fs.readFile(coursePath, "utf-8"));
+			} catch {
+				existing = null;
+			}
 
-					const coursePath = `${datadir}/${courseId}.json`;
-					const existingCourse = await loadJsonIfExists(coursePath);
+			const nextCourse = {
+				id: courseId,
+				code: o.Course,
+				title: o.Title,
+				dept: o.Subject,
+				links: {
+					self: `/api/v1/courses/${courseId}`,
+					sections: `/api/v1/courses/${courseId}/sections`,
+				},
+			};
 
-					const nextCourse = {
-						id: courseId,
-						title: typeof title === "string" ? title : (existingCourse?.title ?? ""),
-						dept: typeof subject === "string" ? subject : (existingCourse?.dept ?? ""),
-						code: typeof courseCode === "string" ? courseCode : (existingCourse?.code ?? ""),
-						links: {
-							self: `/api/v1/courses/${courseId}`,
-							sections: `/api/v1/courses/${courseId}/sections`,
-						},
-					};
+			if (!existing) {
+				await fs.writeFile(coursePath, JSON.stringify(nextCourse, null, 2), "utf-8");
+			} else {
+				const changed =
+					existing.code !== nextCourse.code ||
+					existing.title !== nextCourse.title ||
+					existing.dept !== nextCourse.dept;
 
-					if (!existingCourse) {
-						await fs.writeFile(coursePath, JSON.stringify(nextCourse, null, 2), "utf-8");
-						rec.coursesAdded += 1;
-					} else {
-						const changed =
-							existingCourse.title !== nextCourse.title ||
-							existingCourse.dept !== nextCourse.dept ||
-							existingCourse.code !== nextCourse.code;
-
-						if (changed) {
-							await fs.writeFile(coursePath, JSON.stringify(nextCourse, null, 2), "utf-8");
-							rec.coursesModified += 1;
-						}
-					}
-
-					if (!sectionId || yearNum === null) continue;
-
-					const avg = numOrNull(avgRaw);
-					const pass = numOrNull(passRaw);
-					const fail = numOrNull(failRaw);
-					const audit = numOrNull(auditRaw);
-
-					if (avg === null || pass === null || fail === null || audit === null) continue;
-
-					const sectionPath = `${datadir}/${courseId}.${sectionId}.json`;
-					const existingSection = await loadJsonIfExists(sectionPath);
-
-					const nextSection = {
-						id: sectionId,
-						instructor: typeof prof === "string" ? prof : (existingSection?.instructor ?? ""),
-						year: yearNum,
-						avg,
-						pass,
-						fail,
-						audit,
-						links: {
-							self: `/api/v1/courses/${courseId}/sections/${sectionId}`,
-							course: `/api/v1/courses/${courseId}`,
-						},
-					};
-
-					if (!existingSection) {
-						await fs.writeFile(sectionPath, JSON.stringify(nextSection, null, 2), "utf-8");
-						rec.sectionsAdded += 1;
-					} else {
-						const changed =
-							existingSection.instructor !== nextSection.instructor ||
-							existingSection.year !== nextSection.year ||
-							existingSection.avg !== nextSection.avg ||
-							existingSection.pass !== nextSection.pass ||
-							existingSection.fail !== nextSection.fail ||
-							existingSection.audit !== nextSection.audit;
-
-						if (changed) {
-							await fs.writeFile(sectionPath, JSON.stringify(nextSection, null, 2), "utf-8");
-							rec.sectionsModified += 1;
-						}
-					}
+				if (changed) {
+					await fs.writeFile(coursePath, JSON.stringify(nextCourse, null, 2), "utf-8");
 				}
 			}
-			rec.status = "completed";
-			rec.completedAt = new Date().toISOString();
-			all[datasetId] = rec;
-			await writeDatasets(all);
-		} catch (err: any) {
-			rec.status = "failed";
-			rec.completedAt = new Date().toISOString();
-			rec.error = err?.message ? String(err.message) : "dataset processing failed";
-			all[datasetId] = rec;
-			await writeDatasets(all);
 		}
+
+		// Sections second
+		for (const o of offerings) {
+			const courseId = `${o.Subject}${o.Course}`;
+			const sectionId = o.id; // spec: section id = offering id
+
+			const yearNum = o.Section === "overall" ? 1900 : toNum(o.Year);
+			if (yearNum === null) continue;
+
+			const sectionPath = `${datadir}/${courseId}.${sectionId}.json`;
+
+			let existing: any = null;
+			try {
+				existing = JSON.parse(await fs.readFile(sectionPath, "utf-8"));
+			} catch {
+				existing = null;
+			}
+
+			const nextSection = {
+				id: sectionId,
+				instructor: o.Professor,
+				year: yearNum,
+				avg: o.Avg,
+				pass: o.Pass,
+				fail: o.Fail,
+				audit: o.Audit,
+				links: {
+					self: `/api/v1/courses/${courseId}/sections/${sectionId}`,
+					course: `/api/v1/courses/${courseId}`,
+				},
+			};
+
+			if (!existing) {
+				await fs.writeFile(sectionPath, JSON.stringify(nextSection, null, 2), "utf-8");
+			} else {
+				const changed =
+					existing.instructor !== nextSection.instructor ||
+					existing.year !== nextSection.year ||
+					existing.avg !== nextSection.avg ||
+					existing.pass !== nextSection.pass ||
+					existing.fail !== nextSection.fail ||
+					existing.audit !== nextSection.audit;
+
+				if (changed) {
+					await fs.writeFile(sectionPath, JSON.stringify(nextSection, null, 2), "utf-8");
+				}
+			}
+		}
+
+		rec.status = "completed";
+		rec.message = "Dataset processed";
+		await save();
 	}
 
-	// Bulk upload data
+
+// Bulk upload data
 	app.post("/api/v1/datasets", upload.single("archive"), async (req, res) => {
-		const kind = req.body?.kind;
-		if (typeof kind !== "string" || kind.trim() === "") {
-			badRequest(res, "missing or invalid kind");
+		const fields: Record<string, string> = {};
+
+		const kindRaw = req.body?.kind;
+		if (kindRaw === undefined) fields.kind = "required but missing";
+		else if (kindRaw !== "course_offerings") fields.kind = "expected to be course_offerings";
+
+		if (!req.file) fields.archive = "required but missing";
+		else if (!req.file.buffer || req.file.size === 0) fields.archive = "expected non-empty file";
+
+		if (Object.keys(fields).length > 0) {
+			res.status(422).json({ error: "Validation failed", fields });
 			return;
 		}
 
-		if (kind !== "course_offerings") {
-			badRequest(res, "unsupported kind");
-			return;
-		}
-
-		if (!req.file || !req.file.buffer) {
-			badRequest(res, "missing archive file");
-			return;
-		}
+		// At this point:
+		// - kindRaw must be "course_offerings"
+		// - req.file must exist and be non-empty
+		const kind = kindRaw as "course_offerings";
+		const archiveBuffer = req.file!.buffer;
 
 		const id = newDatasetId();
 
 		const all = await readDatasets();
-
 		all[id] = {
 			id,
-			kind,
 			status: "processing",
-			createdAt: new Date().toISOString(),
-			coursesAdded: 0,
-			coursesModified: 0,
-			sectionsAdded: 0,
-			sectionsModified: 0,
+			kind,
+			message: "Dataset accepted for processing",
 		};
 		await writeDatasets(all);
 
 		res.status(202).json({
 			id,
 			status: "processing",
-			kind: "course_offerings",
+			kind,
 			message: "Dataset accepted for processing",
 		});
 
-		void processCourseOfferringsZip(id, req.file.buffer);
-	});
-
-	app.get("/api/v1/datasets", async (_req, res) => {
-		const all = await readDatasets();
-		const records = Object.values(all);
-
-		res.status(200).json({
-			total: records.length,
-			processing: records.filter((r) => r.status === "processing").length,
-			completed: records.filter((r) => r.status === "completed").length,
-			failed: records.filter((r) => r.status === "failed").length,
-		});
+		void processCourseOfferringsZip(id, archiveBuffer);
 	});
 
 	// Retrieve upload statistics
@@ -369,13 +370,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			id: rec.id,
 			kind: rec.kind,
 			status: rec.status,
-			createdAt: rec.createdAt,
-			completedAt: rec.completedAt ?? null,
-			error: rec.error ?? null,
-			coursesAdded: rec.coursesAdded,
-			coursesModified: rec.coursesModified,
-			sectionsAdded: rec.sectionsAdded,
-			sectionsModified: rec.sectionsModified,
+			message: rec.message ?? null,
 		});
 	});
 

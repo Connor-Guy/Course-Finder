@@ -36,115 +36,299 @@ describe("REST API v1", function () {
 		expect(res).to.have.property("text", "App is running!");
 	});
 
-	// Bulk upload data
-	it("POST /api/v1/datasets should bulk upload course_offerings zip and create course + sections", async () => {
-		// Build a zip archive (your code reads ALL files, does not require courses/ folder)
+	async function makeZip(entries: Array<{ path: string; data: string }>): Promise<Buffer> {
 		const zip = new JSZip();
-		zip.file(
-			"courses/data.json",
-			JSON.stringify({
-				result: [
-					{
-						Subject: "CPSC",
-						Course: "310",
-						Title: "Intro to SE",
-						Professor: "holmes, reid",
-						Year: "2021",
-						Session: "w",
-						Section: "201",
-						Avg: 76.4,
-						Pass: 167,
-						Fail: 3,
-						Audit: 1,
-					},
-					{
-						Subject: "CPSC",
-						Course: "310",
-						Title: "Intro to SE (updated title)",
-						Professor: "bradley, nick",
-						Year: "2021",
-						Session: "w",
-						Section: "202",
-						Avg: 77.1,
-						Pass: 172,
-						Fail: 1,
-						Audit: 0,
-					},
-				],
-			})
-		);
+		for (const e of entries) {
+			zip.file(e.path, e.data);
+		}
+		return zip.generateAsync({ type: "nodebuffer" });
+	}
 
-		const archive = await zip.generateAsync({ type: "nodebuffer" });
+	async function pollDataset(app: Application, id: string) {
+		// Poll until status !== "processing" (or until timeout)
+		let res = await request(app).get(`/api/v1/datasets/${id}`);
+		expect(res).to.have.property("status", OK);
 
-		// Upload dataset (multipart)
-		const up = await request(app)
+		for (let i = 0; i < 60 && res.body.status === "processing"; i++) {
+			await new Promise((r) => setTimeout(r, 50));
+			res = await request(app).get(`/api/v1/datasets/${id}`);
+			expect(res).to.have.property("status", OK);
+		}
+
+		return res;
+	}
+
+
+	// Bulk upload data
+	it("POST /api/v1/datasets should respond 422 when kind is missing", async () => {
+		const zip = await makeZip([
+			{
+				path: "courses/data.json",
+				data: JSON.stringify({ result: [] }),
+			},
+		]);
+
+		const res = await request(app)
 			.post("/api/v1/datasets")
-			.field("kind", "course_offerings")
-			.attach("archive", archive, "courses.zip");
+			.attach("archive", zip, "data.zip");
 
-		// Your code returns 200 (not 202) and this body shape
-		expect(up).to.have.property("status", OK);
-		expect(up.body).to.have.property("status", "processing");
-		expect(up.body).to.have.property("id").that.is.a("string");
-		expect(up.body).to.have.nested.property("links.self");
-
-		const id = up.body.id as string;
-
-		// Poll dataset status until completed/failed
-		let st = await request(app).get(`/api/v1/datasets/${id}`);
-		expect(st).to.have.property("status", OK);
-
-		for (let i = 0; i < 60 && st.body.status === "processing"; i++) {
-			await new Promise((r) => setTimeout(r, 25));
-			st = await request(app).get(`/api/v1/datasets/${id}`);
-			expect(st).to.have.property("status", OK);
-		}
-
-		expect(st.body.status).to.not.equal("processing");
-		if (st.body.status === "failed") {
-			expect.fail(`dataset processing failed: ${st.body.error}`);
-		}
-		expect(st.body.status).to.equal("completed");
-
-		// Your code normalizes course id to lowercase "cpsc310"
-		const courseRes = await request(app).get("/api/v1/courses/cpsc310");
-		expect(courseRes).to.have.property("status", OK);
-
-		// Title should be from the "most recent" row you processed (your loop overwrites)
-		expect(courseRes.body).to.deep.equal({
-			id: "cpsc310",
-			title: "Intro to SE (updated title)",
-			dept: "CPSC",
-			code: "310",
-			links: {
-				self: "/api/v1/courses/cpsc310",
-				sections: "/api/v1/courses/cpsc310/sections",
+		expect(res).to.have.property("status", UNPROCESSABLE_ENTITY);
+		expect(res).to.have.deep.property("body", {
+			error: "Validation failed",
+			fields: {
+				kind: "required but missing",
 			},
 		});
+	});
 
-		// Sections: your code creates section id = yy + session + section => "21w201", "21w202"
-		const sectionsRes = await request(app).get("/api/v1/courses/cpsc310/sections");
-		expect(sectionsRes).to.have.property("status", OK);
+	it("POST /api/v1/datasets should respond 422 when kind is not course_offerings", async () => {
+		const zip = await makeZip([
+			{ path: "courses/data.json", data: JSON.stringify({ result: [] }) },
+		]);
 
-		expect(sectionsRes.body).to.have.property("total", 2);
-		expect(sectionsRes.body.items).to.be.an("array");
+		const res = await request(app)
+			.post("/api/v1/datasets")
+			.field("kind", "sections") // wrong
+			.attach("archive", zip, "data.zip");
 
-		const ids = sectionsRes.body.items.map((s: any) => s.id);
-		expect(ids).to.deep.equal(["21w201", "21w202"]);
+		expect(res).to.have.property("status", UNPROCESSABLE_ENTITY);
+		expect(res).to.have.deep.property("body", {
+			error: "Validation failed",
+			fields: {
+				kind: "expected to be course_offerings",
+			},
+		});
+	});
 
-		const s201 = sectionsRes.body.items.find((s: any) => s.id === "21w201");
-		expect(s201).to.deep.equal({
-			id: "21w201",
-			instructor: "holmes, reid",
+	it("POST /api/v1/datasets should respond 422 when archive is missing", async () => {
+		const res = await request(app)
+			.post("/api/v1/datasets")
+			.field("kind", "course_offerings");
+
+		expect(res).to.have.property("status", UNPROCESSABLE_ENTITY);
+		expect(res).to.have.deep.property("body", {
+			error: "Validation failed",
+			fields: {
+				archive: "required but missing",
+			},
+		});
+	});
+
+	it("POST /api/v1/datasets should respond 202 and processing payload", async () => {
+		const zip = await makeZip([
+			{
+				path: "courses/data.json",
+				data: JSON.stringify({
+					result: [
+						{
+							id: "21w201",
+							Course: "310",
+							Title: "Introduction to Software Engineering",
+							Professor: "holmes, reid",
+							Subject: "CPSC",
+							Section: "001",
+							Year: "2021",
+							Avg: 76.4,
+							Pass: 167,
+							Fail: 3,
+							Audit: 1,
+						},
+					],
+				}),
+			},
+		]);
+
+		const res = await request(app)
+			.post("/api/v1/datasets")
+			.field("kind", "course_offerings")
+			.attach("archive", zip, "data.zip");
+
+		expect(res).to.have.property("status", ACCEPTED);
+
+		// ✅ get the id
+		expect(res.body).to.have.property("id").that.is.a("string");
+		const id = res.body.id as string;
+
+		// ✅ check the rest of the payload (without requiring exact equality)
+		expect(res.body).to.include({
+			status: "processing",
+			kind: "course_offerings",
+			message: "Dataset accepted for processing",
+		});
+
+		// optional: ensure id isn't empty
+		expect(id.length).to.be.greaterThan(0);
+	});
+
+
+	it("Dataset job should fail with message 'Data is not in a valid zip format' when archive is not a zip", async () => {
+		const notZip = Buffer.from("not a zip");
+
+		const create = await request(app)
+			.post("/api/v1/datasets")
+			.field("kind", "course_offerings")
+			.attach("archive", notZip, "data.zip");
+
+		expect(create).to.have.property("status", ACCEPTED);
+		const id = create.body.id;
+
+		const done = await pollDataset(app, id);
+
+		expect(done.body.status).to.equal("failed");
+		// spec message text:
+		expect(done.body.message ?? done.body.error).to.equal("Data is not in a valid zip format");
+	});
+
+	it("Dataset job should fail with message 'Missing root courses directory' when courses/ is missing", async () => {
+		const zip = await makeZip([
+			{ path: "notcourses/data.json", data: JSON.stringify({ result: [] }) },
+		]);
+
+		const create = await request(app)
+			.post("/api/v1/datasets")
+			.field("kind", "course_offerings")
+			.attach("archive", zip, "data.zip");
+
+		expect(create).to.have.property("status", ACCEPTED);
+		const id = create.body.id;
+
+		const done = await pollDataset(app, id);
+
+		expect(done.body.status).to.equal("failed");
+		expect(done.body.message ?? done.body.error).to.equal("Missing root courses directory");
+	});
+
+	it("Dataset processing should skip invalid JSON files and files missing result", async () => {
+		const zip = await makeZip([
+			// invalid JSON file in courses/
+			{ path: "courses/bad.json", data: "{ not json" },
+			// missing result
+			{ path: "courses/noresult.json", data: JSON.stringify({ nope: [] }) },
+			// valid file
+			{
+				path: "courses/good.json",
+				data: JSON.stringify({
+					result: [
+						{
+							id: "sec-1",
+							Course: "210",
+							Title: "Software Construction",
+							Professor: "tbd",
+							Subject: "CPSC",
+							Section: "001",
+							Year: "2024",
+							Avg: 90,
+							Pass: 100,
+							Fail: 0,
+							Audit: 0,
+						},
+					],
+				}),
+			},
+		]);
+
+		const create = await request(app)
+			.post("/api/v1/datasets")
+			.field("kind", "course_offerings")
+			.attach("archive", zip, "data.zip");
+
+		expect(create).to.have.property("status", ACCEPTED);
+		const id = create.body.id;
+
+		const done = await pollDataset(app, id);
+
+		// Should NOT fail due to invalid files; it should complete
+		expect(done.body.status).to.equal("completed");
+
+		// Course id = Subject + Course => "CPSC210"
+		const courseRes = await request(app).get("/api/v1/courses/CPSC210");
+		expect(courseRes).to.have.property("status", OK);
+	});
+
+	it("Dataset processing should create course and sections using spec mapping rules", async () => {
+		const zip = await makeZip([
+			{
+				path: "courses/data.json",
+				data: JSON.stringify({
+					result: [
+						{
+							id: "offer-1",
+							Course: "310",
+							Title: "Intro to SE (older)",
+							Professor: "Gregor",
+							Subject: "CPSC",
+							Section: "001",
+							Year: "2021",
+							Avg: 80,
+							Pass: 100,
+							Fail: 1,
+							Audit: 0,
+						},
+						{
+							id: "offer-overall",
+							Course: "310",
+							Title: "Intro to SE (most recent)",
+							Professor: "Staff",
+							Subject: "CPSC",
+							Section: "overall",
+							Year: "2019",
+							Avg: 82,
+							Pass: 200,
+							Fail: 3,
+							Audit: 1,
+						},
+					],
+				}),
+			},
+		]);
+
+		const create = await request(app)
+			.post("/api/v1/datasets")
+			.field("kind", "course_offerings")
+			.attach("archive", zip, "data.zip");
+
+		expect(create).to.have.property("status", ACCEPTED);
+		const id = create.body.id;
+
+		const done = await pollDataset(app, id);
+		expect(done.body.status).to.equal("completed");
+
+		// Course id = Subject + Course => "CPSC310"
+		const courseId = "CPSC310";
+		const courseRes = await request(app).get(`/api/v1/courses/${courseId}`);
+		expect(courseRes).to.have.property("status", OK);
+
+		// Most recent title should win (common interpretation: last processed wins)
+		expect(courseRes.body).to.include({
+			id: courseId,
+			dept: "CPSC",
+			code: "310",
+			title: "Intro to SE (most recent)",
+		});
+
+		// Sections id = offering id
+		const s1 = await request(app).get(`/api/v1/courses/${courseId}/sections/offer-1`);
+		expect(s1).to.have.property("status", OK);
+		expect(s1.body).to.include({
+			id: "offer-1",
+			instructor: "Gregor",
 			year: 2021,
-			avg: 76.4,
-			pass: 167,
+			avg: 80,
+			pass: 100,
+			fail: 1,
+			audit: 0,
+		});
+
+		const overall = await request(app).get(`/api/v1/courses/${courseId}/sections/offer-overall`);
+		expect(overall).to.have.property("status", OK);
+		expect(overall.body).to.include({
+			id: "offer-overall",
+			instructor: "Staff",
+			year: 1900, // spec rule for Section === "overall"
+			avg: 82,
+			pass: 200,
 			fail: 3,
 			audit: 1,
-			links: {
-				self: "/api/v1/courses/cpsc310/sections/21w201",
-				course: "/api/v1/courses/cpsc310",
-			},
 		});
 	});
 
