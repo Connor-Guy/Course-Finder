@@ -77,14 +77,29 @@ export async function createApp(config: AppConfig): Promise<Application> {
 	}
 
 	//Helpers for dataset
+	type DatasetStatus = "processing" | "completed" | "failed";
+
+	type CourseOfferingsUploadStats = {
+		files_total: number;
+		files_processed: number;
+		files_skipped: number;
+
+		courses_seen: number;
+		courses_added: number;
+		courses_modified: number;
+
+		sections_seen: number;
+		sections_added: number;
+		sections_modified: number;
+	};
 
 	type DatasetRecord = {
 		id: string;
 		kind: "course_offerings";
-		status: "processing" | "completed" | "failed";
-		message?: string; // for failed messages too
+		status: DatasetStatus;
+		message: string;
+		stats: CourseOfferingsUploadStats;
 	};
-
 
 	const DATASET_FILE = `${datadir}/datasets.json`;
 
@@ -142,9 +157,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		}
 
 		// 2) Check for courses/ directory
-		const courseFiles = Object.keys(zip.files).filter(
-			(name) => name.startsWith("courses/") && !zip.files[name].dir
-		);
+		const courseFiles = Object.keys(zip.files).filter((name) => name.startsWith("courses/") && !zip.files[name].dir);
 
 		if (courseFiles.length === 0) {
 			rec.status = "failed";
@@ -152,6 +165,9 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			await save();
 			return;
 		}
+
+		// File stats
+		rec.stats.files_total = courseFiles.length;
 
 		// Collect valid offerings (skip bad JSON and missing result files)
 		type Offering = {
@@ -183,6 +199,8 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			if (!Array.isArray(parsed?.result)) {
 				continue; // spec: skip file missing result
 			}
+
+			rec.stats.files_processed += 1;
 
 			for (const row of parsed.result) {
 				// required fields present & correct type
@@ -220,6 +238,17 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			}
 		}
 
+		// seen stats (count unique IDs)
+		const seenCourseIds = new Set<string>();
+		const seenSectionIds = new Set<string>();
+
+		for (const o of offerings) {
+			seenCourseIds.add(`${o.Subject}${o.Course}`);
+			seenSectionIds.add(o.id);
+		}
+		rec.stats.courses_seen = seenCourseIds.size;
+		rec.stats.sections_seen = seenSectionIds.size;
+
 		// Courses first
 		for (const o of offerings) {
 			const courseId = `${o.Subject}${o.Course}`; // spec: Subject + Course
@@ -245,14 +274,14 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 			if (!existing) {
 				await fs.writeFile(coursePath, JSON.stringify(nextCourse, null, 2), "utf-8");
+				rec.stats.courses_added += 1;
 			} else {
 				const changed =
-					existing.code !== nextCourse.code ||
-					existing.title !== nextCourse.title ||
-					existing.dept !== nextCourse.dept;
+					existing.code !== nextCourse.code || existing.title !== nextCourse.title || existing.dept !== nextCourse.dept;
 
 				if (changed) {
 					await fs.writeFile(coursePath, JSON.stringify(nextCourse, null, 2), "utf-8");
+					rec.stats.courses_modified += 1;
 				}
 			}
 		}
@@ -290,6 +319,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 			if (!existing) {
 				await fs.writeFile(sectionPath, JSON.stringify(nextSection, null, 2), "utf-8");
+				rec.stats.sections_added += 1;
 			} else {
 				const changed =
 					existing.instructor !== nextSection.instructor ||
@@ -301,6 +331,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 				if (changed) {
 					await fs.writeFile(sectionPath, JSON.stringify(nextSection, null, 2), "utf-8");
+					rec.stats.sections_modified += 1;
 				}
 			}
 		}
@@ -310,8 +341,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		await save();
 	}
 
-
-// Bulk upload data
+	// Bulk upload data
 	app.post("/api/v1/datasets", upload.single("archive"), async (req, res) => {
 		const fields: Record<string, string> = {};
 
@@ -340,6 +370,17 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			id,
 			status: "processing",
 			kind,
+			stats: {
+				files_total: 0,
+				files_processed: 0,
+				files_skipped: 0,
+				courses_seen: 0,
+				courses_added: 0,
+				courses_modified: 0,
+				sections_seen: 0,
+				sections_added: 0,
+				sections_modified: 0,
+			},
 			message: "Dataset accepted for processing",
 		};
 		await writeDatasets(all);
@@ -355,22 +396,22 @@ export async function createApp(config: AppConfig): Promise<Application> {
 	});
 
 	// Retrieve upload statistics
-
 	app.get("/api/v1/datasets/:id", async (req, res) => {
 		const id = req.params.id;
 		const all = await readDatasets();
 		const rec = all[id];
 
 		if (!rec) {
-			datasetNotFound(res, id);
+			res.status(404).json({ error: "Not found", message: `no dataset with id '${id}'` });
 			return;
 		}
 
 		res.status(200).json({
 			id: rec.id,
-			kind: rec.kind,
 			status: rec.status,
-			message: rec.message ?? null,
+			kind: rec.kind,
+			stats: rec.stats,
+			message: rec.message,
 		});
 	});
 
