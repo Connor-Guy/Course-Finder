@@ -193,11 +193,13 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			try {
 				parsed = JSON.parse(text);
 			} catch {
-				continue; // spec: skip invalid JSON file
+				rec.stats.files_skipped += 1;
+				continue;
 			}
 
 			if (!Array.isArray(parsed?.result)) {
-				continue; // spec: skip file missing result
+				rec.stats.files_skipped += 1;
+				continue;
 			}
 
 			rec.stats.files_processed += 1;
