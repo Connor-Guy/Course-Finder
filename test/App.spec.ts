@@ -138,19 +138,18 @@ describe("REST API v1", function () {
 
 		expect(res).to.have.property("status", ACCEPTED);
 
-		// ✅ get the id
 		expect(res.body).to.have.property("id").that.is.a("string");
 		const id = res.body.id as string;
 
-		// ✅ check the rest of the payload (without requiring exact equality)
+		// Only check required fields
 		expect(res.body).to.include({
 			status: "processing",
 			kind: "course_offerings",
 			message: "Dataset accepted for processing",
 		});
 
-		// optional: ensure id isn't empty
-		expect(id.length).to.be.greaterThan(0);
+		// ✅ IMPORTANT: wait for job to finish so afterEach cleanup doesn't race
+		await pollDataset(app, id);
 	});
 
 	it("Dataset job should fail with message 'Data is not in a valid zip format' when archive is not a zip", async () => {
@@ -323,7 +322,7 @@ describe("REST API v1", function () {
 	});
 
 	// Retrieve a list of courses (successful)
-	it("GET /api/v1/courses should respond with status OK and body list of courses in an org", async () => {
+	it("GET /api/v1/courses should respond with status OK and body list of courses", async () => {
 		const c1 = await request(app)
 			.put("/api/v1/courses/cpsc210")
 			.send({ title: "Software Construction", dept: "Computer Science", code: "210" });
