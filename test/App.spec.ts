@@ -46,19 +46,35 @@ describe("REST API v1", function () {
 
 	async function pollDataset(app: Application, id: string) {
 		const deadline = Date.now() + 5000; // 5s total
-		let res = await request(app).get(`/api/v1/datasets/${id}`);
-		expect(res).to.have.property("status", OK);
+		let res: request.Response | undefined;
 
-		while (res.body.status === "processing" && Date.now() < deadline) {
-			await new Promise((r) => setTimeout(r, 50));
+		while (Date.now() < deadline) {
 			res = await request(app).get(`/api/v1/datasets/${id}`);
+
+			// dataset record might not exist for a brief moment
+			if (res.status === NOT_FOUND) {
+				await new Promise((r) => setTimeout(r, 50));
+				continue;
+			}
+
+			// once it exists, it should be OK
 			expect(res).to.have.property("status", OK);
+
+			// if still processing, keep polling
+			if (res.body.status === "processing") {
+				await new Promise((r) => setTimeout(r, 50));
+				continue;
+			}
+
+			// finished (completed/failed)
+			return res;
 		}
 
-		// if still processing, fail the test (prevents afterEach race / skipped tests)
-		expect(res.body.status).to.not.equal("processing");
-
-		return res;
+		// if we timed out, show last response if we have it
+		if (res) {
+			throw new Error(`pollDataset timed out. Last status=${res.status}, body=${JSON.stringify(res.body)}`);
+		}
+		throw new Error("pollDataset timed out before any response was received");
 	}
 
 	async function seedOneCourseAndSection(courseId = "CPSC210", sectionId = "s1") {
@@ -177,7 +193,7 @@ describe("REST API v1", function () {
 		expect(res.body).to.include({
 			status: "processing",
 			kind: "course_offerings",
-			message: "Dataset accepted for processing",
+			message: "Processing in progress",
 		});
 
 		// ✅ IMPORTANT: wait for job to finish so afterEach cleanup doesn't race

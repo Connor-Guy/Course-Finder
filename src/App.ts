@@ -339,7 +339,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		}
 
 		rec.status = "completed";
-		rec.message = "Dataset processed";
+		rec.message = "Dataset processing complete";
 		await save();
 	}
 
@@ -391,7 +391,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			id,
 			status: "processing",
 			kind,
-			message: "Dataset accepted for processing",
+			message: "Processing in progress",
 		});
 
 		void processCourseOfferringsZip(id, archiveBuffer);
