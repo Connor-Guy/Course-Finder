@@ -58,7 +58,6 @@ describe("REST API v1", function () {
 		return res;
 	}
 
-
 	// Bulk upload data
 	it("POST /api/v1/datasets should respond 422 when kind is missing", async () => {
 		const zip = await makeZip([
@@ -68,9 +67,7 @@ describe("REST API v1", function () {
 			},
 		]);
 
-		const res = await request(app)
-			.post("/api/v1/datasets")
-			.attach("archive", zip, "data.zip");
+		const res = await request(app).post("/api/v1/datasets").attach("archive", zip, "data.zip");
 
 		expect(res).to.have.property("status", UNPROCESSABLE_ENTITY);
 		expect(res).to.have.deep.property("body", {
@@ -82,9 +79,7 @@ describe("REST API v1", function () {
 	});
 
 	it("POST /api/v1/datasets should respond 422 when kind is not course_offerings", async () => {
-		const zip = await makeZip([
-			{ path: "courses/data.json", data: JSON.stringify({ result: [] }) },
-		]);
+		const zip = await makeZip([{ path: "courses/data.json", data: JSON.stringify({ result: [] }) }]);
 
 		const res = await request(app)
 			.post("/api/v1/datasets")
@@ -101,9 +96,7 @@ describe("REST API v1", function () {
 	});
 
 	it("POST /api/v1/datasets should respond 422 when archive is missing", async () => {
-		const res = await request(app)
-			.post("/api/v1/datasets")
-			.field("kind", "course_offerings");
+		const res = await request(app).post("/api/v1/datasets").field("kind", "course_offerings");
 
 		expect(res).to.have.property("status", UNPROCESSABLE_ENTITY);
 		expect(res).to.have.deep.property("body", {
@@ -160,7 +153,6 @@ describe("REST API v1", function () {
 		expect(id.length).to.be.greaterThan(0);
 	});
 
-
 	it("Dataset job should fail with message 'Data is not in a valid zip format' when archive is not a zip", async () => {
 		const notZip = Buffer.from("not a zip");
 
@@ -180,9 +172,7 @@ describe("REST API v1", function () {
 	});
 
 	it("Dataset job should fail with message 'Missing root courses directory' when courses/ is missing", async () => {
-		const zip = await makeZip([
-			{ path: "notcourses/data.json", data: JSON.stringify({ result: [] }) },
-		]);
+		const zip = await makeZip([{ path: "notcourses/data.json", data: JSON.stringify({ result: [] }) }]);
 
 		const create = await request(app)
 			.post("/api/v1/datasets")
