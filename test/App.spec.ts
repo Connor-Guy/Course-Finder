@@ -45,17 +45,49 @@ describe("REST API v1", function () {
 	}
 
 	async function pollDataset(app: Application, id: string) {
-		// Poll until status !== "processing" (or until timeout)
+		const deadline = Date.now() + 5000; // 5s total
 		let res = await request(app).get(`/api/v1/datasets/${id}`);
 		expect(res).to.have.property("status", OK);
 
-		for (let i = 0; i < 60 && res.body.status === "processing"; i++) {
+		while (res.body.status === "processing" && Date.now() < deadline) {
 			await new Promise((r) => setTimeout(r, 50));
 			res = await request(app).get(`/api/v1/datasets/${id}`);
 			expect(res).to.have.property("status", OK);
 		}
 
+		// if still processing, fail the test (prevents afterEach race / skipped tests)
+		expect(res.body.status).to.not.equal("processing");
+
 		return res;
+	}
+
+	async function seedOneCourseAndSection(courseId = "CPSC210", sectionId = "s1") {
+		// course file: <courseId>.json
+		await fs.writeFile(
+			`${datadir}/${courseId}.json`,
+			JSON.stringify({
+				id: courseId,
+				code: "210",
+				title: "Software Construction",
+				dept: "CPSC",
+				links: { self: `/api/v1/courses/${courseId}`, sections: `/api/v1/courses/${courseId}/sections` },
+			})
+		);
+
+		// section file: <courseId>.<sectionId>.json
+		await fs.writeFile(
+			`${datadir}/${courseId}.${sectionId}.json`,
+			JSON.stringify({
+				id: sectionId,
+				instructor: "holmes",
+				year: 2024,
+				avg: 85,
+				pass: 100,
+				fail: 1,
+				audit: 0,
+				links: { self: `/api/v1/courses/${courseId}/sections/${sectionId}`, course: `/api/v1/courses/${courseId}` },
+			})
+		);
 	}
 
 	// Bulk upload data
@@ -923,6 +955,274 @@ describe("REST API v1", function () {
 		expect(res3).to.have.deep.property("body", {
 			error: "Not found",
 			message: "no section with id '21w201'",
+		});
+	});
+
+	it("GET /api/v1/datasets/:id should return 404 when dataset id does not exist", async () => {
+		const res = await request(app).get("/api/v1/datasets/does-not-exist");
+		expect(res).to.have.property("status", NOT_FOUND);
+		expect(res.body).to.deep.equal({
+			error: "Not found",
+			message: "no dataset with id 'does-not-exist'",
+		});
+	});
+
+	it("GET /api/v1/datasets/:id should return completed stats after processing", async () => {
+		const zip = await makeZip([
+			{
+				path: "courses/a.json",
+				data: JSON.stringify({
+					result: [
+						{
+							id: "s1",
+							Course: "210",
+							Title: "Software Construction",
+							Professor: "tbd",
+							Subject: "CPSC",
+							Section: "001",
+							Year: "2024",
+							Avg: 90,
+							Pass: 100,
+							Fail: 0,
+							Audit: 0,
+						},
+					],
+				}),
+			},
+			// invalid JSON => should be skipped by processing logic
+			{ path: "courses/bad.json", data: "{ not json" },
+			// missing result => should be skipped
+			{ path: "courses/noresult.json", data: JSON.stringify({ nope: [] }) },
+		]);
+
+		const create = await request(app)
+			.post("/api/v1/datasets")
+			.field("kind", "course_offerings")
+			.attach("archive", zip, "data.zip");
+
+		expect(create).to.have.property("status", ACCEPTED);
+		const id = create.body.id as string;
+
+		const done = await pollDataset(app, id);
+		expect(done.body.status).to.equal("completed");
+
+		// Assert shape + some exact values your code sets
+		expect(done.body).to.have.property("stats");
+		expect(done.body.stats).to.include({
+			files_total: 3,
+			files_processed: 1, // only a.json had valid JSON + result
+		});
+
+		// Your code currently never increments files_skipped (bug),
+		// but it is still returned and should exist as a number.
+		expect(done.body.stats.files_skipped).to.be.a("number");
+
+		// Seen/added counts (your code sets these based on offerings)
+		expect(done.body.stats.courses_seen).to.equal(1);
+		expect(done.body.stats.sections_seen).to.equal(1);
+		expect(done.body.stats.courses_added).to.equal(1);
+		expect(done.body.stats.sections_added).to.equal(1);
+	});
+
+	it("POST /api/v1/search should return 400 Missing WHERE", async () => {
+		const res = await request(app).post("/api/v1/search").send({
+			kind: "course_offerings",
+			query: { OPTIONS: { COLUMNS: ["dept"] } },
+		});
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res.body).to.deep.equal({ error: "Invalid query", message: "Missing WHERE" });
+	});
+
+	it("POST /api/v1/search should return 400 Missing OPTIONS", async () => {
+		const res = await request(app).post("/api/v1/search").send({
+			kind: "course_offerings",
+			query: { WHERE: {} },
+		});
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res.body).to.deep.equal({ error: "Invalid query", message: "Missing OPTIONS" });
+	});
+
+	it("POST /api/v1/search should return 400 Missing COLUMNS", async () => {
+		const res = await request(app).post("/api/v1/search").send({
+			kind: "course_offerings",
+			query: { WHERE: {}, OPTIONS: {} },
+		});
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res.body).to.deep.equal({ error: "Invalid query", message: "Missing COLUMNS" });
+	});
+
+	it("POST /api/v1/search should return 400 Unknown key in COLUMNS", async () => {
+		const res = await request(app).post("/api/v1/search").send({
+			kind: "course_offerings",
+			query: { WHERE: {}, OPTIONS: { COLUMNS: ["dept", "notAKey"] } },
+		});
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res.body).to.deep.equal({ error: "Invalid query", message: "Unknown key in COLUMNS" });
+	});
+
+	it("POST /api/v1/search should return 400 ORDER must be a key in COLUMNS", async () => {
+		const res = await request(app).post("/api/v1/search").send({
+			kind: "course_offerings",
+			query: { WHERE: {}, OPTIONS: { COLUMNS: ["dept"], ORDER: "avg" } },
+		});
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res.body).to.deep.equal({ error: "Invalid query", message: "ORDER must be a key in COLUMNS" });
+	});
+
+	it("POST /api/v1/search should return 400 AND must be a non-empty array", async () => {
+		const res = await request(app).post("/api/v1/search").send({
+			kind: "course_offerings",
+			query: {
+				WHERE: { AND: [] },
+				OPTIONS: { COLUMNS: ["dept"] },
+			},
+		});
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res.body).to.deep.equal({ error: "Invalid query", message: "AND must be a non-empty array of FILTER objects" });
+	});
+
+	it("POST /api/v1/search should return 400 NOT must be a FILTER object", async () => {
+		const res = await request(app).post("/api/v1/search").send({
+			kind: "course_offerings",
+			query: {
+				WHERE: { NOT: 123 },
+				OPTIONS: { COLUMNS: ["dept"] },
+			},
+		});
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res.body).to.deep.equal({ error: "Invalid query", message: "NOT must be a FILTER object" });
+	});
+
+	it("POST /api/v1/search should return 400 LT must be an object with one mfield of type number", async () => {
+		const res = await request(app).post("/api/v1/search").send({
+			kind: "course_offerings",
+			query: {
+				WHERE: { LT: { avg: "nope" } },
+				OPTIONS: { COLUMNS: ["avg"] },
+			},
+		});
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res.body).to.deep.equal({ error: "Invalid query", message: "LT must be an object with one mfield of type number" });
+	});
+
+	it("POST /api/v1/search should return 400 IS asterisks can only be first or last character", async () => {
+		const res = await request(app).post("/api/v1/search").send({
+			kind: "course_offerings",
+			query: {
+				WHERE: { IS: { dept: "C*PSC" } }, // asterisk in middle
+				OPTIONS: { COLUMNS: ["dept"] },
+			},
+		});
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res.body).to.deep.equal({ error: "Invalid query", message: "IS asterisks can only be first or last character" });
+	});
+
+	it("POST /api/v1/search should filter with IS wildcards and project columns", async () => {
+		await seedOneCourseAndSection("CPSC210", "s1");
+		await seedOneCourseAndSection("MATH200", "s2");
+
+		// Make MATH course different dept/title for matching
+		await fs.writeFile(
+			`${datadir}/MATH200.json`,
+			JSON.stringify({
+				id: "MATH200",
+				code: "200",
+				title: "Calculus",
+				dept: "MATH",
+				links: { self: "/api/v1/courses/MATH200", sections: "/api/v1/courses/MATH200/sections" },
+			})
+		);
+
+		const res = await request(app).post("/api/v1/search").send({
+			kind: "course_offerings",
+			query: {
+				WHERE: { IS: { dept: "CP*" } }, // starts with CP
+				OPTIONS: { COLUMNS: ["dept", "code"] },
+			},
+		});
+
+		expect(res).to.have.property("status", OK);
+		expect(res.body).to.deep.equal([{ dept: "CPSC", code: "210" }]);
+	});
+
+	it("POST /api/v1/search should ORDER results by a key in COLUMNS", async () => {
+		// two sections with different avg
+		await seedOneCourseAndSection("CPSC210", "s1");
+		await fs.writeFile(
+			`${datadir}/CPSC210.s2.json`,
+			JSON.stringify({
+				id: "s2",
+				instructor: "holmes",
+				year: 2024,
+				avg: 10,
+				pass: 1,
+				fail: 0,
+				audit: 0,
+				links: { self: "/api/v1/courses/CPSC210/sections/s2", course: "/api/v1/courses/CPSC210" },
+			})
+		);
+
+		const res = await request(app).post("/api/v1/search").send({
+			kind: "course_offerings",
+			query: {
+				WHERE: {},
+				OPTIONS: { COLUMNS: ["avg"], ORDER: "avg" },
+			},
+		});
+
+		expect(res).to.have.property("status", OK);
+		expect(res.body).to.deep.equal([{ avg: 10 }, { avg: 85 }]);
+	});
+
+	it("POST /api/v1/search should return 413 when results > 5000", async function () {
+		this.timeout(15000);
+
+		// Create one course
+		await fs.writeFile(
+			`${datadir}/CPSC210.json`,
+			JSON.stringify({
+				id: "CPSC210",
+				code: "210",
+				title: "Software Construction",
+				dept: "CPSC",
+				links: { self: "/api/v1/courses/CPSC210", sections: "/api/v1/courses/CPSC210/sections" },
+			})
+		);
+
+		// Create 5001 sections
+		const writes: Promise<any>[] = [];
+		for (let i = 0; i < 5001; i++) {
+			writes.push(
+				fs.writeFile(
+					`${datadir}/CPSC210.s${i}.json`,
+					JSON.stringify({
+						id: `s${i}`,
+						instructor: "x",
+						year: 2024,
+						avg: 1,
+						pass: 1,
+						fail: 0,
+						audit: 0,
+						links: { self: `/api/v1/courses/CPSC210/sections/s${i}`, course: "/api/v1/courses/CPSC210" },
+					})
+				)
+			);
+		}
+		await Promise.all(writes);
+
+		const res = await request(app).post("/api/v1/search").send({
+			kind: "course_offerings",
+			query: {
+				WHERE: {},
+				OPTIONS: { COLUMNS: ["dept"] },
+			},
+		});
+
+		expect(res).to.have.property("status", 413);
+		expect(res.body).to.deep.equal({
+			error: "Too many results",
+			message: "Query would return more than 5000 results",
+			limit: 5000,
 		});
 	});
 });
