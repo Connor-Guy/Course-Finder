@@ -206,16 +206,8 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 			for (const row of parsed.result) {
 				// required fields present & correct type
-				const idRaw = row?.id;
-				const idStr =
-					typeof idRaw === "string"
-						? idRaw
-						: typeof idRaw === "number" && Number.isFinite(idRaw)
-							? String(idRaw)
-							: null;
-
 				if (
-					idStr === null ||
+					typeof row?.id !== "string" ||
 					typeof row?.Course !== "string" ||
 					typeof row?.Title !== "string" ||
 					typeof row?.Professor !== "string" ||
