@@ -275,7 +275,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 				id: courseId,
 				code: o.Course,
 				title: o.Title,
-				dept: o.Subject.toUpperCase(),
+				dept: o.Subject,
 				links: {
 					self: `/api/v1/courses/${courseId}`,
 					sections: `/api/v1/courses/${courseId}/sections`,
