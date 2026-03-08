@@ -1241,4 +1241,88 @@ describe("REST API v1", function () {
 			limit: 5000,
 		});
 	});
+
+    it("GET /api/v2/buildings should return 200 on success", async function() {
+
+    })
+
+	it("GET /api/v2/buildings should return 400 on invalid param request", async function() {
+
+    })
+
+	it("GET /api/v2/buildings/{building} should return 200 on success", async function() {
+
+	})
+
+	it("GET /api/v2/buildings/{building} should return 404 on failure (does not exist)", async function() {
+
+	})
+
+	it("PUT /api/v2/buildings/{building} should return 201 on created success", async function() {
+		const res = await request(app).put("/api/v2/buildings/IKB").send({ name: "Irving K. Barber Learning Centre", address: "1961 East Mall, Vancouver, BC V6T 1Z1", lat: 49.269, lon: -123.253 });
+		expect(res).to.have.property("status", CREATED);
+		expect(res).to.have.deep.property("body", {
+			id: "IKB",
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+			links: {
+				self: "/api/v2/buildings/IKB",
+				rooms: "/api/v2/buildings/IKB/rooms"
+			},
+		});
+    })
+
+	it("PUT /api/v2/buildings/{building} should return 204 on updated success", async function() {
+		const res = await request(app).put("/api/v2/buildings/IKB").send({ name: "Irving K. Barber Learning Centre", address: "1961 East Mall, Vancouver, BC V6T 1Z1", lat: 49.269, lon: -123.253 });
+		expect(res).to.have.property("status", CREATED);
+		expect(res).to.have.deep.property("body", {
+			id: "IKB",
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+			links: {
+				self: "/api/v2/buildings/IKB",
+				rooms: "/api/v2/buildings/IKB/rooms"
+			},
+		});
+
+		const res2 = await request(app).put("/api/v2/buildings/IKB").send({ name: "Irving K. Barber Learning Centre", address: "1961 East Mall, Vancouver, BC V6T 1Z1", lat: 49.269, lon: -123.253 });
+		expect(res2).to.have.property("status", NO_CONTENT);
+    })
+
+	it("PUT /api/v2/buildings/{building} should return 422 on validation error (missing)", async function() {
+		const res = await request(app).put("/api/v2/buildings/IKB").send({ name: "Irving K. Barber Learning Centre", address: "1961 East Mall, Vancouver, BC V6T 1Z1"});
+		expect(res).to.have.property("status", UNPROCESSABLE_ENTITY);
+		expect(res).to.have.deep.property("body", {
+			error: "Validation failed",
+			fields: {
+				lat: "required but missing",
+				lon: "required but missing",
+			}
+		});
+    })
+
+	it("PUT /api/v2/buildings/{building} should return 422 on validation error (wrong type)", async function() {
+		const res = await request(app).put("/api/v2/buildings/IKB").send({ name: "Irving K. Barber Learning Centre", address: 1961});
+		expect(res).to.have.property("status", UNPROCESSABLE_ENTITY);
+		expect(res).to.have.deep.property("body", {
+			error: "Validation failed",
+			fields: {
+				address: "expected a string",
+				lat: "required but missing",
+				lon: "required but missing",
+			}
+		});
+    })
+
+	it("DELETE /api/v2/buildings/{building} should return 200 on delete success", async function() {
+
+    })
+
+	it("DELETE /api/v2/buildings/{building} should return 404 on does not exist error", async function() {
+
+    })
 });

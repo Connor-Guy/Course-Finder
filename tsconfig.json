@@ -5,7 +5,8 @@
 		"noImplicitAny": true,
 		"removeComments": true,
 		"preserveConstEnums": true,
-		"sourceMap": true
+		"sourceMap": true,
+		"lib": ["esnext", "dom"]
 	},
 	"include": [
 		"src/**/*.ts",
