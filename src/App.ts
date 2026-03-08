@@ -51,7 +51,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		res.send("App is running!");
 	});
 
-	function notFound(res: express.Response, kind: "course" | "section", id: string) {
+	function notFound(res: express.Response, kind: "course" | "section" | "building", id: string) {
 		res.status(404).json({
 			error: "Not found",
 			message: `no ${kind} with id '${id}'`,
@@ -1169,7 +1169,9 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		const params: Record<string, string> = {};
 
 		const files = await fs.readdir(datadir);
-		const buildingFiles = files.filter((f) => f.endsWith(".json") && f.split(".").length === 2 && f !== "datasets.json").sort();
+		const buildingFiles = files
+			.filter((f) => f.endsWith(".json") && f.split(".").length === 2 && f !== "datasets.json")
+			.sort();
 
 		const limitRaw = req.query.limit;
 		const offsetRaw = req.query.offset;
@@ -1199,7 +1201,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			buildings.push(JSON.parse(content));
 		}
 
-buildings.sort((a, b) => String(a.id).localeCompare(String(b.id)));
+		buildings.sort((a, b) => String(a.id).localeCompare(String(b.id)));
 		const total = buildings.length;
 		const items = buildings.slice(offsetNum, offsetNum + limitNum);
 
@@ -1209,8 +1211,43 @@ buildings.sort((a, b) => String(a.id).localeCompare(String(b.id)));
 			offset: offsetNum,
 			items,
 		});
+	});
 
+	app.get("/api/v2/buildings/:building", async (req, res) => {
+		const buildingID = req.params.building;
 
+		const buildingPath = `${datadir}/${buildingID}.json`;
+		if (!(await fileExists(buildingPath))) {
+			notFound(res, "building", buildingID);
+			return;
+		}
+
+		const content = await fs.readFile(buildingPath, "utf-8");
+		const building = JSON.parse(content);
+		res.status(200).json(building);
+	});
+
+	app.delete("/api/v2/buildings/:building", async (req, res) => {
+		const buildingID = req.params.building;
+
+		const buildingPath = `${datadir}/${buildingID}.json`;
+		if (!(await fileExists(buildingPath))) {
+			notFound(res, "building", buildingID);
+			return;
+		}
+
+		const raw = await fs.readFile(buildingPath, "utf-8");
+		const building = JSON.parse(raw);
+
+		await fs.unlink(buildingPath);
+
+		res.status(200).json({
+			id: building.id,
+			name: building.name,
+			address: building.address,
+			lat: building.lat,
+			lon: building.lon,
+		});
 	});
 
 	return app;
