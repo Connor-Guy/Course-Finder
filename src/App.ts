@@ -1117,5 +1117,101 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		});
 	});
 
+	app.put("/api/v2/buildings/:building", async (req, res) => {
+		const buildingID = req.params.building;
+
+		const fields: Record<string, string> = {};
+		const name = req.body?.name;
+		if (name === undefined) fields.name = "required but missing";
+		else if (typeof name !== "string") fields.name = "expected a string";
+
+		const address = req.body?.address;
+		if (address === undefined) fields.address = "required but missing";
+		else if (typeof address !== "string") fields.address = "expected a string";
+
+		const lat = req.body?.lat;
+		if (lat === undefined) fields.lat = "required but missing";
+		else if (typeof lat !== "number") fields.lat = "expected a number";
+
+		const lon = req.body?.lon;
+		if (lon === undefined) fields.lon = "required but missing";
+		else if (typeof lon !== "number") fields.lon = "expected a number";
+
+		if (Object.keys(fields).length > 0) {
+			res.status(422).json({ error: "Validation failed", fields });
+			return;
+		}
+
+		const buildingPath = `${datadir}/${buildingID}.json`;
+		const existed = await fileExists(buildingPath);
+
+		const buildingBody = {
+			id: buildingID,
+			name,
+			address,
+			lat,
+			lon,
+			links: {
+				self: `/api/v2/buildings/${buildingID}`,
+				rooms: `/api/v2/buildings/${buildingID}/rooms`,
+			},
+		};
+
+		await fs.writeFile(buildingPath, JSON.stringify(buildingBody, null, 2), "utf-8");
+		if (existed) {
+			res.sendStatus(204);
+		} else {
+			res.status(201).json(buildingBody);
+		}
+	});
+
+	app.get("/api/v2/buildings", async (req, res) => {
+		const params: Record<string, string> = {};
+
+		const files = await fs.readdir(datadir);
+		const buildingFiles = files.filter((f) => f.endsWith(".json") && f.split(".").length === 2 && f !== "datasets.json").sort();
+
+		const limitRaw = req.query.limit;
+		const offsetRaw = req.query.offset;
+
+		const limitNum = limitRaw === undefined ? 100 : Number(limitRaw);
+		const offsetNum = offsetRaw === undefined ? 0 : Number(offsetRaw);
+
+		if (
+			limitRaw !== undefined &&
+			(typeof limitRaw !== "string" || !Number.isInteger(limitNum) || limitNum < 1 || limitNum > 5000)
+		) {
+			params.limit = "expected an integer between 1 and 5000";
+		}
+
+		if (offsetRaw !== undefined && (typeof offsetRaw !== "string" || !Number.isInteger(offsetNum) || offsetNum < 0)) {
+			params.offset = "expected an integer >= 0";
+		}
+
+		if (Object.keys(params).length > 0) {
+			res.status(400).json({ error: "Invalid request parameters", params });
+			return;
+		}
+
+		const buildings: any[] = [];
+		for (const file of buildingFiles) {
+			const content = await fs.readFile(`${datadir}/${file}`, "utf-8");
+			buildings.push(JSON.parse(content));
+		}
+
+buildings.sort((a, b) => String(a.id).localeCompare(String(b.id)));
+		const total = buildings.length;
+		const items = buildings.slice(offsetNum, offsetNum + limitNum);
+
+		res.status(200).json({
+			total,
+			limit: limitNum,
+			offset: offsetNum,
+			items,
+		});
+
+
+	});
+
 	return app;
 }

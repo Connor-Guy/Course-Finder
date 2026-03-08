@@ -1244,9 +1244,26 @@ describe("REST API v1", function () {
 
     it("GET /api/v2/buildings should return 200 on success", async function() {
 
+		const res = await request(app).get("/api/v2/buildings");
+		expect(res).to.have.property("status", OK);
+		expect(res).to.have.deep.property("body", {
+			total: 0,
+			limit: 100,
+			offset: 0,
+			items: [],
+		});
     })
 
 	it("GET /api/v2/buildings should return 400 on invalid param request", async function() {
+		const res = await request(app).get("/api/v2/buildings").query({ limit: -1, offset: -1 });
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res).to.have.deep.property("body", {
+			error: "Invalid request parameters",
+			params: {
+				limit: "expected an integer between 1 and 5000",
+				offset: "expected an integer >= 0",
+			},
+		});
 
     })
 
