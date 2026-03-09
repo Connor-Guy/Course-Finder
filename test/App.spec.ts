@@ -1680,19 +1680,19 @@ describe("REST API v1", function () {
 		});
 	});
 
-it("DELETE /api/v2/buildings/{building}/rooms/{room} should return 404 when building exists but room does not", async function () {
-    await request(app).put("/api/v2/buildings/IKB").send({
-        name: "Irving K. Barber Learning Centre",
-        address: "1961 East Mall, Vancouver, BC V6T 1Z1",
-        lat: 49.269,
-        lon: -123.253,
-    });
+	it("DELETE /api/v2/buildings/{building}/rooms/{room} should return 404 when building exists but room does not", async function () {
+		await request(app).put("/api/v2/buildings/IKB").send({
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+		});
 
-    const res = await request(app).delete("/api/v2/buildings/IKB/rooms/does-not-exist");
-    expect(res).to.have.property("status", NOT_FOUND);
-    expect(res).to.have.deep.property("body", {
-        error: "Not found",
-        message: "no room with id 'does-not-exist'",
-    });
-});
+		const res = await request(app).delete("/api/v2/buildings/IKB/rooms/does-not-exist");
+		expect(res).to.have.property("status", NOT_FOUND);
+		expect(res).to.have.deep.property("body", {
+			error: "Not found",
+			message: "no room with id 'does-not-exist'",
+		});
+	});
 });
