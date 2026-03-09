@@ -4,6 +4,7 @@ import request = require("supertest");
 import { StatusCodes } from "http-status-codes";
 import { Application, createApp } from "../src/App";
 import JSZip from "jszip";
+import { fileURLToPath } from "node:url";
 
 const {
 	OK, // 200
@@ -1299,14 +1300,12 @@ describe("REST API v1", function () {
 	});
 
 	it("GET /api/v2/buildings/{building} should return 200 on success", async function () {
-		const res = await request(app)
-			.put("/api/v2/buildings/IKB")
-			.send({
-				name: "Irving K. Barber Learning Centre",
-				address: "1961 East Mall, Vancouver, BC V6T 1Z1",
-				lat: 49.269,
-				lon: -123.253,
-			});
+		const res = await request(app).put("/api/v2/buildings/IKB").send({
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+		});
 		expect(res).to.have.property("status", CREATED);
 		expect(res).to.have.deep.property("body", {
 			id: "IKB",
@@ -1345,14 +1344,12 @@ describe("REST API v1", function () {
 	});
 
 	it("PUT /api/v2/buildings/{building} should return 201 on created success", async function () {
-		const res = await request(app)
-			.put("/api/v2/buildings/IKB")
-			.send({
-				name: "Irving K. Barber Learning Centre",
-				address: "1961 East Mall, Vancouver, BC V6T 1Z1",
-				lat: 49.269,
-				lon: -123.253,
-			});
+		const res = await request(app).put("/api/v2/buildings/IKB").send({
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+		});
 		expect(res).to.have.property("status", CREATED);
 		expect(res).to.have.deep.property("body", {
 			id: "IKB",
@@ -1368,14 +1365,12 @@ describe("REST API v1", function () {
 	});
 
 	it("PUT /api/v2/buildings/{building} should return 204 on updated success", async function () {
-		const res = await request(app)
-			.put("/api/v2/buildings/IKB")
-			.send({
-				name: "Irving K. Barber Learning Centre",
-				address: "1961 East Mall, Vancouver, BC V6T 1Z1",
-				lat: 49.269,
-				lon: -123.253,
-			});
+		const res = await request(app).put("/api/v2/buildings/IKB").send({
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+		});
 		expect(res).to.have.property("status", CREATED);
 		expect(res).to.have.deep.property("body", {
 			id: "IKB",
@@ -1389,14 +1384,12 @@ describe("REST API v1", function () {
 			},
 		});
 
-		const res2 = await request(app)
-			.put("/api/v2/buildings/IKB")
-			.send({
-				name: "Irving K. Barber Learning Centre",
-				address: "1961 East Mall, Vancouver, BC V6T 1Z1",
-				lat: 49.269,
-				lon: -123.253,
-			});
+		const res2 = await request(app).put("/api/v2/buildings/IKB").send({
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+		});
 		expect(res2).to.have.property("status", NO_CONTENT);
 	});
 
@@ -1430,14 +1423,12 @@ describe("REST API v1", function () {
 	});
 
 	it("DELETE /api/v2/buildings/{building} should return 200 on delete success", async function () {
-		const res = await request(app)
-			.put("/api/v2/buildings/IKB")
-			.send({
-				name: "Irving K. Barber Learning Centre",
-				address: "1961 East Mall, Vancouver, BC V6T 1Z1",
-				lat: 49.269,
-				lon: -123.253,
-			});
+		const res = await request(app).put("/api/v2/buildings/IKB").send({
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+		});
 		expect(res).to.have.property("status", CREATED);
 		expect(res).to.have.deep.property("body", {
 			id: "IKB",
@@ -1470,4 +1461,238 @@ describe("REST API v1", function () {
 			message: "no building with id 'does-not-exist'",
 		});
 	});
+
+	it("GET /api/v2/buildings/{building}/rooms should 200 on success", async function () {
+		const res = await request(app).put("/api/v2/buildings/IKB").send({
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+		});
+		expect(res).to.have.property("status", CREATED);
+		expect(res).to.have.deep.property("body", {
+			id: "IKB",
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+			links: {
+				self: "/api/v2/buildings/IKB",
+				rooms: "/api/v2/buildings/IKB/rooms",
+			},
+		});
+
+		const res2 = await request(app).get("/api/v2/buildings/IKB/rooms");
+		expect(res2).to.have.property("status", OK);
+		expect(res2).to.have.deep.property("body", {
+			total: 0,
+			limit: 100,
+			offset: 0,
+			items: [],
+		});
+	});
+
+	it("GET /api/v2/buildings/{building}/rooms should return 404 on building does not exist", async function () {
+		const res = await request(app).get("/api/v2/buildings/does-not-exist/rooms");
+		expect(res).to.have.property("status", NOT_FOUND);
+		expect(res).to.have.deep.property("body", {
+			error: "Not found",
+			message: "no building with id 'does-not-exist'",
+		});
+	});
+
+	it("GET /api/v2/buildings/{building}/rooms should return 400 on invalid param request", async function () {
+		const res = await request(app).put("/api/v2/buildings/IKB").send({
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+		});
+
+		const res2 = await request(app).get("/api/v2/buildings/IKB/rooms").query({ limit: -1, offset: -1 });
+		expect(res2).to.have.property("status", BAD_REQUEST);
+		expect(res2).to.have.deep.property("body", {
+			error: "Invalid request parameters",
+			params: {
+				limit: "expected an integer between 1 and 5000",
+				offset: "expected an integer >= 0",
+			},
+		});
+	});
+
+	it("GET /api/v2/buildings/{building}/rooms/{room} should return 200 with rooms", async function () {
+		const res = await request(app).put("/api/v2/buildings/IKB").send({
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+		});
+		expect(res).to.have.property("status", CREATED);
+		expect(res).to.have.deep.property("body", {
+			id: "IKB",
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+			links: {
+				self: "/api/v2/buildings/IKB",
+				rooms: "/api/v2/buildings/IKB/rooms",
+			},
+		});
+
+		const res2 = await request(app).put("/api/v2/buildings/IKB/rooms/IKB_101").send({
+			building: "IKB",
+			number: "101",
+			type: "Lecture Hall",
+			furniture: "Fixed Tables/Movable Chairs",
+			href: "http://students.ubc.ca/campus/discover/buildings-and-classrooms/room/IKB-101",
+			seats: 40,
+		});
+		expect(res2).to.have.property("status", CREATED);
+		expect(res2).to.have.deep.property("body", {
+			id: "IKB_101",
+			building: "IKB",
+			number: "101",
+			type: "Lecture Hall",
+			furniture: "Fixed Tables/Movable Chairs",
+			href: "http://students.ubc.ca/campus/discover/buildings-and-classrooms/room/IKB-101",
+			seats: 40,
+			links: {
+				self: "/api/v2/buildings/IKB/rooms/IKB_101",
+				building: "/api/v2/buildings/IKB",
+			},
+		});
+
+		const res3 = await request(app).get("/api/v2/buildings/IKB/rooms/IKB_101");
+		expect(res3).to.have.property("status", OK);
+		expect(res3).to.have.deep.property("body", {
+			id: "IKB_101",
+			building: "IKB",
+			number: "101",
+			type: "Lecture Hall",
+			furniture: "Fixed Tables/Movable Chairs",
+			href: "http://students.ubc.ca/campus/discover/buildings-and-classrooms/room/IKB-101",
+			seats: 40,
+			links: {
+				self: "/api/v2/buildings/IKB/rooms/IKB_101",
+				building: "/api/v2/buildings/IKB",
+			},
+		});
+	});
+
+	it("PUT /api/v2/buildings/{building}/rooms/{room} should return 201 on created success", async function () {
+		const res = await request(app).put("/api/v2/buildings/IKB").send({
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+		});
+		expect(res).to.have.property("status", CREATED);
+		expect(res).to.have.deep.property("body", {
+			id: "IKB",
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+			links: {
+				self: "/api/v2/buildings/IKB",
+				rooms: "/api/v2/buildings/IKB/rooms",
+			},
+		});
+
+		const res2 = await request(app).put("/api/v2/buildings/IKB/rooms/IKB_101").send({
+			building: "IKB",
+			number: "101",
+			type: "Lecture Hall",
+			furniture: "Fixed Tables/Movable Chairs",
+			href: "http://students.ubc.ca/campus/discover/buildings-and-classrooms/room/IKB-101",
+			seats: 40,
+		});
+		expect(res2).to.have.property("status", CREATED);
+		expect(res2).to.have.deep.property("body", {
+			id: "IKB_101",
+			building: "IKB",
+			number: "101",
+			type: "Lecture Hall",
+			furniture: "Fixed Tables/Movable Chairs",
+			href: "http://students.ubc.ca/campus/discover/buildings-and-classrooms/room/IKB-101",
+			seats: 40,
+			links: {
+				self: "/api/v2/buildings/IKB/rooms/IKB_101",
+				building: "/api/v2/buildings/IKB",
+			},
+		});
+	});
+
+	it("DELETE /api/v2/buildings/{building}/rooms/{room} should return 200 on delete success", async function () {
+		const res = await request(app).put("/api/v2/buildings/IKB").send({
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+		});
+		expect(res).to.have.property("status", CREATED);
+		expect(res).to.have.deep.property("body", {
+			id: "IKB",
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+			links: {
+				self: "/api/v2/buildings/IKB",
+				rooms: "/api/v2/buildings/IKB/rooms",
+			},
+		});
+
+		const res2 = await request(app).put("/api/v2/buildings/IKB/rooms/IKB_101").send({
+			building: "IKB",
+			number: "101",
+			type: "Lecture Hall",
+			furniture: "Fixed Tables/Movable Chairs",
+			href: "http://students.ubc.ca/campus/discover/buildings-and-classrooms/room/IKB-101",
+			seats: 40,
+		});
+		expect(res2).to.have.property("status", CREATED);
+		expect(res2).to.have.deep.property("body", {
+			id: "IKB_101",
+			building: "IKB",
+			number: "101",
+			type: "Lecture Hall",
+			furniture: "Fixed Tables/Movable Chairs",
+			href: "http://students.ubc.ca/campus/discover/buildings-and-classrooms/room/IKB-101",
+			seats: 40,
+			links: {
+				self: "/api/v2/buildings/IKB/rooms/IKB_101",
+				building: "/api/v2/buildings/IKB",
+			},
+		});
+
+		const res3 = await request(app).delete("/api/v2/buildings/IKB/rooms/IKB_101");
+		expect(res3).to.have.property("status", OK);
+		expect(res3).to.have.deep.property("body", {
+			id: "IKB_101",
+			building: "IKB",
+			number: "101",
+			type: "Lecture Hall",
+			furniture: "Fixed Tables/Movable Chairs",
+			href: "http://students.ubc.ca/campus/discover/buildings-and-classrooms/room/IKB-101",
+			seats: 40,
+		});
+	});
+
+it("DELETE /api/v2/buildings/{building}/rooms/{room} should return 404 when building exists but room does not", async function () {
+    await request(app).put("/api/v2/buildings/IKB").send({
+        name: "Irving K. Barber Learning Centre",
+        address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+        lat: 49.269,
+        lon: -123.253,
+    });
+
+    const res = await request(app).delete("/api/v2/buildings/IKB/rooms/does-not-exist");
+    expect(res).to.have.property("status", NOT_FOUND);
+    expect(res).to.have.deep.property("body", {
+        error: "Not found",
+        message: "no room with id 'does-not-exist'",
+    });
+});
 });
