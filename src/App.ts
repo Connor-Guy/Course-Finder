@@ -51,7 +51,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		res.send("App is running!");
 	});
 
-	function notFound(res: express.Response, kind: "course" | "section", id: string) {
+	function notFound(res: express.Response, kind: "course" | "section" | "building" | "room", id: string) {
 		res.status(404).json({
 			error: "Not found",
 			message: `no ${kind} with id '${id}'`,
@@ -1117,5 +1117,305 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		});
 	});
 
+	app.put("/api/v2/buildings/:building", async (req, res) => {
+		const buildingID = req.params.building;
+
+		const fields: Record<string, string> = {};
+		const name = req.body?.name;
+		if (name === undefined) fields.name = "required but missing";
+		else if (typeof name !== "string") fields.name = "expected a string";
+
+		const address = req.body?.address;
+		if (address === undefined) fields.address = "required but missing";
+		else if (typeof address !== "string") fields.address = "expected a string";
+
+		const lat = req.body?.lat;
+		if (lat === undefined) fields.lat = "required but missing";
+		else if (typeof lat !== "number") fields.lat = "expected a number";
+
+		const lon = req.body?.lon;
+		if (lon === undefined) fields.lon = "required but missing";
+		else if (typeof lon !== "number") fields.lon = "expected a number";
+
+		if (Object.keys(fields).length > 0) {
+			res.status(422).json({ error: "Validation failed", fields });
+			return;
+		}
+
+		const buildingPath = `${datadir}/${buildingID}.json`;
+		const existed = await fileExists(buildingPath);
+
+		const buildingBody = {
+			id: buildingID,
+			name,
+			address,
+			lat,
+			lon,
+			links: {
+				self: `/api/v2/buildings/${buildingID}`,
+				rooms: `/api/v2/buildings/${buildingID}/rooms`,
+			},
+		};
+
+		await fs.writeFile(buildingPath, JSON.stringify(buildingBody, null, 2), "utf-8");
+		if (existed) {
+			res.sendStatus(204);
+		} else {
+			res.status(201).json(buildingBody);
+		}
+	});
+
+	app.get("/api/v2/buildings", async (req, res) => {
+		const params: Record<string, string> = {};
+
+		const files = await fs.readdir(datadir);
+		const buildingFiles = files
+			.filter((f) => f.endsWith(".json") && f.split(".").length === 2 && f !== "datasets.json")
+			.sort();
+
+		const limitRaw = req.query.limit;
+		const offsetRaw = req.query.offset;
+
+		const limitNum = limitRaw === undefined ? 100 : Number(limitRaw);
+		const offsetNum = offsetRaw === undefined ? 0 : Number(offsetRaw);
+
+		if (
+			limitRaw !== undefined &&
+			(typeof limitRaw !== "string" || !Number.isInteger(limitNum) || limitNum < 1 || limitNum > 5000)
+		) {
+			params.limit = "expected an integer between 1 and 5000";
+		}
+
+		if (offsetRaw !== undefined && (typeof offsetRaw !== "string" || !Number.isInteger(offsetNum) || offsetNum < 0)) {
+			params.offset = "expected an integer >= 0";
+		}
+
+		if (Object.keys(params).length > 0) {
+			res.status(400).json({ error: "Invalid request parameters", params });
+			return;
+		}
+
+		const buildings: any[] = [];
+		for (const file of buildingFiles) {
+			const content = await fs.readFile(`${datadir}/${file}`, "utf-8");
+			buildings.push(JSON.parse(content));
+		}
+
+		buildings.sort((a, b) => String(a.id).localeCompare(String(b.id)));
+		const total = buildings.length;
+		const items = buildings.slice(offsetNum, offsetNum + limitNum);
+
+		res.status(200).json({
+			total,
+			limit: limitNum,
+			offset: offsetNum,
+			items,
+		});
+	});
+
+	app.get("/api/v2/buildings/:building", async (req, res) => {
+		const buildingID = req.params.building;
+
+		const buildingPath = `${datadir}/${buildingID}.json`;
+		if (!(await fileExists(buildingPath))) {
+			notFound(res, "building", buildingID);
+			return;
+		}
+
+		const content = await fs.readFile(buildingPath, "utf-8");
+		const building = JSON.parse(content);
+		res.status(200).json(building);
+	});
+
+	app.delete("/api/v2/buildings/:building", async (req, res) => {
+		const buildingID = req.params.building;
+
+		const buildingPath = `${datadir}/${buildingID}.json`;
+		if (!(await fileExists(buildingPath))) {
+			notFound(res, "building", buildingID);
+			return;
+		}
+
+		const raw = await fs.readFile(buildingPath, "utf-8");
+		const building = JSON.parse(raw);
+
+		await fs.unlink(buildingPath);
+
+		res.status(200).json({
+			id: building.id,
+			name: building.name,
+			address: building.address,
+			lat: building.lat,
+			lon: building.lon,
+		});
+	});
+
+	app.put("/api/v2/buildings/:building/rooms/:room", async (req, res) => {
+		const buildingID = req.params.building;
+		const roomID = req.params.room;
+
+		const buildingPath = `${datadir}/${buildingID}.json`;
+		if (!(await fileExists(buildingPath))) {
+			notFound(res, "building", buildingID);
+			return;
+		}
+
+		const fields: Record<string, string> = {};
+		const { building, number, type, furniture, href, seats } = req.body ?? {};
+		if (building === undefined) fields.building = "required but missing";
+		else if (typeof building !== "string") fields.building = "expected a string";
+		else if (building != buildingID) fields.building = "must match parent building in path";
+
+		if (number === undefined) fields.number = "required but missing";
+		else if (typeof number !== "string") fields.number = "expected a string";
+
+		if (type === undefined) fields.type = "required but missing";
+		else if (typeof type !== "string") fields.type = "expected a string";
+
+		if (furniture === undefined) fields.furniture = "required but missing";
+		else if (typeof furniture !== "string") fields.furniture = "expected a string";
+
+		if (href === undefined) fields.href = "required but missing";
+		else if (typeof href !== "string") fields.href = "expected a string";
+
+		if (seats === undefined) fields.seats = "required but missing";
+		else if (typeof seats !== "number" || seats < 0) fields.seats = "expected a number >= 0";
+
+		if (Object.keys(fields).length > 0) {
+			res.status(422).json({ error: "Validation failed", fields });
+			return;
+		}
+
+		const roomPath = `${datadir}/${buildingID}.${roomID}.json`;
+		const existed = await fileExists(roomPath);
+
+		const roomBody = {
+			id: roomID,
+			building,
+			number,
+			type,
+			furniture,
+			href,
+			seats,
+			links: {
+				self: `/api/v2/buildings/${buildingID}/rooms/${roomID}`,
+				building: `/api/v2/buildings/${buildingID}`,
+			},
+		};
+
+		await fs.writeFile(roomPath, JSON.stringify(roomBody, null, 2), "utf-8");
+		if (existed) {
+			res.sendStatus(204);
+		} else {
+			res.status(201).json(roomBody);
+		}
+	});
+
+	app.get("/api/v2/buildings/:building/rooms", async (req, res) => {
+		const buildingID = req.params.building;
+
+		const buildingPath = `${datadir}/${buildingID}.json`;
+		if (!(await fileExists(buildingPath))) {
+			notFound(res, "building", buildingID);
+			return;
+		}
+
+		const params: Record<string, string> = {};
+
+		const files = await fs.readdir(datadir);
+		const roomFiles = files
+			.filter((f) => f.startsWith(`${buildingID}.`) && f.endsWith(".json") && f.split(".").length === 3)
+			.sort();
+
+		const limitRaw = req.query.limit;
+		const offsetRaw = req.query.offset;
+
+		const limitNum = limitRaw === undefined ? 100 : Number(limitRaw);
+		const offsetNum = offsetRaw === undefined ? 0 : Number(offsetRaw);
+
+		if (
+			limitRaw !== undefined &&
+			(typeof limitRaw !== "string" || !Number.isInteger(limitNum) || limitNum < 1 || limitNum > 5000)
+		) {
+			params.limit = "expected an integer between 1 and 5000";
+		}
+
+		if (offsetRaw !== undefined && (typeof offsetRaw !== "string" || !Number.isInteger(offsetNum) || offsetNum < 0)) {
+			params.offset = "expected an integer >= 0";
+		}
+
+		if (Object.keys(params).length > 0) {
+			res.status(400).json({ error: "Invalid request parameters", params });
+			return;
+		}
+
+		const rooms: any[] = [];
+		for (const file of roomFiles) {
+			const content = await fs.readFile(`${datadir}/${file}`, "utf-8");
+			rooms.push(JSON.parse(content));
+		}
+
+		rooms.sort((a, b) => String(a.id).localeCompare(String(b.id)));
+		const total = rooms.length;
+		const items = rooms.slice(offsetNum, offsetNum + limitNum);
+
+		res.status(200).json({
+			total,
+			limit: limitNum,
+			offset: offsetNum,
+			items,
+		});
+	});
+
+	app.get("/api/v2/buildings/:building/rooms/:room", async (req, res) => {
+		const buildingID = req.params.building;
+		const roomID = req.params.room;
+
+		const buildingPath = `${datadir}/${buildingID}.json`;
+		const roomPath = `${datadir}/${buildingID}.${roomID}.json`;
+		if (!(await fileExists(buildingPath))) {
+			notFound(res, "building", buildingID);
+			return;
+		}
+		if (!(await fileExists(roomPath))) {
+			notFound(res, "room", roomID);
+			return;
+		}
+
+		const content = await fs.readFile(roomPath, "utf-8");
+		const room = JSON.parse(content);
+		res.status(200).json(room);
+	});
+
+	app.delete("/api/v2/buildings/:building/rooms/:room", async (req, res) => {
+		const buildingID = req.params.building;
+		const roomID = req.params.room;
+
+		if (!(await fileExists(`${datadir}/${buildingID}.json`))) {
+			notFound(res, "building", buildingID);
+			return;
+		}
+
+		const roomPath = `${datadir}/${buildingID}.${roomID}.json`;
+		if (!(await fileExists(roomPath))) {
+			notFound(res, "room", roomID);
+			return;
+		}
+
+		const raw = await fs.readFile(roomPath, "utf-8");
+		const room = JSON.parse(raw);
+
+		await fs.unlink(roomPath);
+
+		res.status(200).json({
+			id: room.id,
+			building: room.building,
+			number: room.number,
+			type: room.type,
+			furniture: room.furniture,
+			href: room.href,
+			seats: room.seats,
+		});
+	});
 	return app;
 }

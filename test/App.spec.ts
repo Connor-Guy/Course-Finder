@@ -4,6 +4,7 @@ import request = require("supertest");
 import { StatusCodes } from "http-status-codes";
 import { Application, createApp } from "../src/App";
 import JSZip from "jszip";
+import { fileURLToPath } from "node:url";
 
 const {
 	OK, // 200
@@ -1041,96 +1042,123 @@ describe("REST API v1", function () {
 	});
 
 	it("POST /api/v1/search should return 400 Missing WHERE", async () => {
-		const res = await request(app).post("/api/v1/search").send({
-			kind: "course_offerings",
-			query: { OPTIONS: { COLUMNS: ["dept"] } },
-		});
+		const res = await request(app)
+			.post("/api/v1/search")
+			.send({
+				kind: "course_offerings",
+				query: { OPTIONS: { COLUMNS: ["dept"] } },
+			});
 		expect(res).to.have.property("status", BAD_REQUEST);
 		expect(res.body).to.deep.equal({ error: "Invalid query", message: "Missing WHERE" });
 	});
 
 	it("POST /api/v1/search should return 400 Missing OPTIONS", async () => {
-		const res = await request(app).post("/api/v1/search").send({
-			kind: "course_offerings",
-			query: { WHERE: {} },
-		});
+		const res = await request(app)
+			.post("/api/v1/search")
+			.send({
+				kind: "course_offerings",
+				query: { WHERE: {} },
+			});
 		expect(res).to.have.property("status", BAD_REQUEST);
 		expect(res.body).to.deep.equal({ error: "Invalid query", message: "Missing OPTIONS" });
 	});
 
 	it("POST /api/v1/search should return 400 Missing COLUMNS", async () => {
-		const res = await request(app).post("/api/v1/search").send({
-			kind: "course_offerings",
-			query: { WHERE: {}, OPTIONS: {} },
-		});
+		const res = await request(app)
+			.post("/api/v1/search")
+			.send({
+				kind: "course_offerings",
+				query: { WHERE: {}, OPTIONS: {} },
+			});
 		expect(res).to.have.property("status", BAD_REQUEST);
 		expect(res.body).to.deep.equal({ error: "Invalid query", message: "Missing COLUMNS" });
 	});
 
 	it("POST /api/v1/search should return 400 Unknown key in COLUMNS", async () => {
-		const res = await request(app).post("/api/v1/search").send({
-			kind: "course_offerings",
-			query: { WHERE: {}, OPTIONS: { COLUMNS: ["dept", "notAKey"] } },
-		});
+		const res = await request(app)
+			.post("/api/v1/search")
+			.send({
+				kind: "course_offerings",
+				query: { WHERE: {}, OPTIONS: { COLUMNS: ["dept", "notAKey"] } },
+			});
 		expect(res).to.have.property("status", BAD_REQUEST);
 		expect(res.body).to.deep.equal({ error: "Invalid query", message: "Unknown key in COLUMNS" });
 	});
 
 	it("POST /api/v1/search should return 400 ORDER must be a key in COLUMNS", async () => {
-		const res = await request(app).post("/api/v1/search").send({
-			kind: "course_offerings",
-			query: { WHERE: {}, OPTIONS: { COLUMNS: ["dept"], ORDER: "avg" } },
-		});
+		const res = await request(app)
+			.post("/api/v1/search")
+			.send({
+				kind: "course_offerings",
+				query: { WHERE: {}, OPTIONS: { COLUMNS: ["dept"], ORDER: "avg" } },
+			});
 		expect(res).to.have.property("status", BAD_REQUEST);
 		expect(res.body).to.deep.equal({ error: "Invalid query", message: "ORDER must be a key in COLUMNS" });
 	});
 
 	it("POST /api/v1/search should return 400 AND must be a non-empty array", async () => {
-		const res = await request(app).post("/api/v1/search").send({
-			kind: "course_offerings",
-			query: {
-				WHERE: { AND: [] },
-				OPTIONS: { COLUMNS: ["dept"] },
-			},
-		});
+		const res = await request(app)
+			.post("/api/v1/search")
+			.send({
+				kind: "course_offerings",
+				query: {
+					WHERE: { AND: [] },
+					OPTIONS: { COLUMNS: ["dept"] },
+				},
+			});
 		expect(res).to.have.property("status", BAD_REQUEST);
-		expect(res.body).to.deep.equal({ error: "Invalid query", message: "AND must be a non-empty array of FILTER objects" });
+		expect(res.body).to.deep.equal({
+			error: "Invalid query",
+			message: "AND must be a non-empty array of FILTER objects",
+		});
 	});
 
 	it("POST /api/v1/search should return 400 NOT must be a FILTER object", async () => {
-		const res = await request(app).post("/api/v1/search").send({
-			kind: "course_offerings",
-			query: {
-				WHERE: { NOT: 123 },
-				OPTIONS: { COLUMNS: ["dept"] },
-			},
-		});
+		const res = await request(app)
+			.post("/api/v1/search")
+			.send({
+				kind: "course_offerings",
+				query: {
+					WHERE: { NOT: 123 },
+					OPTIONS: { COLUMNS: ["dept"] },
+				},
+			});
 		expect(res).to.have.property("status", BAD_REQUEST);
 		expect(res.body).to.deep.equal({ error: "Invalid query", message: "NOT must be a FILTER object" });
 	});
 
 	it("POST /api/v1/search should return 400 LT must be an object with one mfield of type number", async () => {
-		const res = await request(app).post("/api/v1/search").send({
-			kind: "course_offerings",
-			query: {
-				WHERE: { LT: { avg: "nope" } },
-				OPTIONS: { COLUMNS: ["avg"] },
-			},
-		});
+		const res = await request(app)
+			.post("/api/v1/search")
+			.send({
+				kind: "course_offerings",
+				query: {
+					WHERE: { LT: { avg: "nope" } },
+					OPTIONS: { COLUMNS: ["avg"] },
+				},
+			});
 		expect(res).to.have.property("status", BAD_REQUEST);
-		expect(res.body).to.deep.equal({ error: "Invalid query", message: "LT must be an object with one mfield of type number" });
+		expect(res.body).to.deep.equal({
+			error: "Invalid query",
+			message: "LT must be an object with one mfield of type number",
+		});
 	});
 
 	it("POST /api/v1/search should return 400 IS asterisks can only be first or last character", async () => {
-		const res = await request(app).post("/api/v1/search").send({
-			kind: "course_offerings",
-			query: {
-				WHERE: { IS: { dept: "C*PSC" } }, // asterisk in middle
-				OPTIONS: { COLUMNS: ["dept"] },
-			},
-		});
+		const res = await request(app)
+			.post("/api/v1/search")
+			.send({
+				kind: "course_offerings",
+				query: {
+					WHERE: { IS: { dept: "C*PSC" } }, // asterisk in middle
+					OPTIONS: { COLUMNS: ["dept"] },
+				},
+			});
 		expect(res).to.have.property("status", BAD_REQUEST);
-		expect(res.body).to.deep.equal({ error: "Invalid query", message: "IS asterisks can only be first or last character" });
+		expect(res.body).to.deep.equal({
+			error: "Invalid query",
+			message: "IS asterisks can only be first or last character",
+		});
 	});
 
 	it("POST /api/v1/search should filter with IS wildcards and project columns", async () => {
@@ -1149,13 +1177,15 @@ describe("REST API v1", function () {
 			})
 		);
 
-		const res = await request(app).post("/api/v1/search").send({
-			kind: "course_offerings",
-			query: {
-				WHERE: { IS: { dept: "CP*" } }, // starts with CP
-				OPTIONS: { COLUMNS: ["dept", "code"] },
-			},
-		});
+		const res = await request(app)
+			.post("/api/v1/search")
+			.send({
+				kind: "course_offerings",
+				query: {
+					WHERE: { IS: { dept: "CP*" } }, // starts with CP
+					OPTIONS: { COLUMNS: ["dept", "code"] },
+				},
+			});
 
 		expect(res).to.have.property("status", OK);
 		expect(res.body).to.deep.equal([{ dept: "CPSC", code: "210" }]);
@@ -1178,13 +1208,15 @@ describe("REST API v1", function () {
 			})
 		);
 
-		const res = await request(app).post("/api/v1/search").send({
-			kind: "course_offerings",
-			query: {
-				WHERE: {},
-				OPTIONS: { COLUMNS: ["avg"], ORDER: "avg" },
-			},
-		});
+		const res = await request(app)
+			.post("/api/v1/search")
+			.send({
+				kind: "course_offerings",
+				query: {
+					WHERE: {},
+					OPTIONS: { COLUMNS: ["avg"], ORDER: "avg" },
+				},
+			});
 
 		expect(res).to.have.property("status", OK);
 		expect(res.body).to.deep.equal([{ avg: 10 }, { avg: 85 }]);
@@ -1226,19 +1258,441 @@ describe("REST API v1", function () {
 		}
 		await Promise.all(writes);
 
-		const res = await request(app).post("/api/v1/search").send({
-			kind: "course_offerings",
-			query: {
-				WHERE: {},
-				OPTIONS: { COLUMNS: ["dept"] },
-			},
-		});
+		const res = await request(app)
+			.post("/api/v1/search")
+			.send({
+				kind: "course_offerings",
+				query: {
+					WHERE: {},
+					OPTIONS: { COLUMNS: ["dept"] },
+				},
+			});
 
 		expect(res).to.have.property("status", 413);
 		expect(res.body).to.deep.equal({
 			error: "Too many results",
 			message: "Query would return more than 5000 results",
 			limit: 5000,
+		});
+	});
+
+	it("GET /api/v2/buildings should return 200 on success", async function () {
+		const res = await request(app).get("/api/v2/buildings");
+		expect(res).to.have.property("status", OK);
+		expect(res).to.have.deep.property("body", {
+			total: 0,
+			limit: 100,
+			offset: 0,
+			items: [],
+		});
+	});
+
+	it("GET /api/v2/buildings should return 400 on invalid param request", async function () {
+		const res = await request(app).get("/api/v2/buildings").query({ limit: -1, offset: -1 });
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res).to.have.deep.property("body", {
+			error: "Invalid request parameters",
+			params: {
+				limit: "expected an integer between 1 and 5000",
+				offset: "expected an integer >= 0",
+			},
+		});
+	});
+
+	it("GET /api/v2/buildings/{building} should return 200 on success", async function () {
+		const res = await request(app).put("/api/v2/buildings/IKB").send({
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+		});
+		expect(res).to.have.property("status", CREATED);
+		expect(res).to.have.deep.property("body", {
+			id: "IKB",
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+			links: {
+				self: "/api/v2/buildings/IKB",
+				rooms: "/api/v2/buildings/IKB/rooms",
+			},
+		});
+
+		const res2 = await request(app).get("/api/v2/buildings/IKB");
+		expect(res2).to.have.property("status", OK);
+		expect(res2).to.have.deep.property("body", {
+			id: "IKB",
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+			links: {
+				self: "/api/v2/buildings/IKB",
+				rooms: "/api/v2/buildings/IKB/rooms",
+			},
+		});
+	});
+
+	it("GET /api/v2/buildings/{building} should return 404 on failure (does not exist)", async function () {
+		const res = await request(app).get("/api/v2/buildings/does-not-exist");
+		expect(res).to.have.property("status", NOT_FOUND);
+		expect(res).to.have.deep.property("body", {
+			error: "Not found",
+			message: "no building with id 'does-not-exist'",
+		});
+	});
+
+	it("PUT /api/v2/buildings/{building} should return 201 on created success", async function () {
+		const res = await request(app).put("/api/v2/buildings/IKB").send({
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+		});
+		expect(res).to.have.property("status", CREATED);
+		expect(res).to.have.deep.property("body", {
+			id: "IKB",
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+			links: {
+				self: "/api/v2/buildings/IKB",
+				rooms: "/api/v2/buildings/IKB/rooms",
+			},
+		});
+	});
+
+	it("PUT /api/v2/buildings/{building} should return 204 on updated success", async function () {
+		const res = await request(app).put("/api/v2/buildings/IKB").send({
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+		});
+		expect(res).to.have.property("status", CREATED);
+		expect(res).to.have.deep.property("body", {
+			id: "IKB",
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+			links: {
+				self: "/api/v2/buildings/IKB",
+				rooms: "/api/v2/buildings/IKB/rooms",
+			},
+		});
+
+		const res2 = await request(app).put("/api/v2/buildings/IKB").send({
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+		});
+		expect(res2).to.have.property("status", NO_CONTENT);
+	});
+
+	it("PUT /api/v2/buildings/{building} should return 422 on validation error (missing)", async function () {
+		const res = await request(app)
+			.put("/api/v2/buildings/IKB")
+			.send({ name: "Irving K. Barber Learning Centre", address: "1961 East Mall, Vancouver, BC V6T 1Z1" });
+		expect(res).to.have.property("status", UNPROCESSABLE_ENTITY);
+		expect(res).to.have.deep.property("body", {
+			error: "Validation failed",
+			fields: {
+				lat: "required but missing",
+				lon: "required but missing",
+			},
+		});
+	});
+
+	it("PUT /api/v2/buildings/{building} should return 422 on validation error (wrong type)", async function () {
+		const res = await request(app)
+			.put("/api/v2/buildings/IKB")
+			.send({ name: "Irving K. Barber Learning Centre", address: 1961 });
+		expect(res).to.have.property("status", UNPROCESSABLE_ENTITY);
+		expect(res).to.have.deep.property("body", {
+			error: "Validation failed",
+			fields: {
+				address: "expected a string",
+				lat: "required but missing",
+				lon: "required but missing",
+			},
+		});
+	});
+
+	it("DELETE /api/v2/buildings/{building} should return 200 on delete success", async function () {
+		const res = await request(app).put("/api/v2/buildings/IKB").send({
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+		});
+		expect(res).to.have.property("status", CREATED);
+		expect(res).to.have.deep.property("body", {
+			id: "IKB",
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+			links: {
+				self: "/api/v2/buildings/IKB",
+				rooms: "/api/v2/buildings/IKB/rooms",
+			},
+		});
+
+		const res2 = await request(app).delete("/api/v2/buildings/IKB");
+		expect(res2).to.have.property("status", OK);
+		expect(res2).to.have.deep.property("body", {
+			id: "IKB",
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+		});
+	});
+
+	it("DELETE /api/v2/buildings/{building} should return 404 on does not exist error", async function () {
+		const res = await request(app).delete("/api/v2/buildings/does-not-exist");
+		expect(res).to.have.property("status", NOT_FOUND);
+		expect(res).to.have.deep.property("body", {
+			error: "Not found",
+			message: "no building with id 'does-not-exist'",
+		});
+	});
+
+	it("GET /api/v2/buildings/{building}/rooms should 200 on success", async function () {
+		const res = await request(app).put("/api/v2/buildings/IKB").send({
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+		});
+		expect(res).to.have.property("status", CREATED);
+		expect(res).to.have.deep.property("body", {
+			id: "IKB",
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+			links: {
+				self: "/api/v2/buildings/IKB",
+				rooms: "/api/v2/buildings/IKB/rooms",
+			},
+		});
+
+		const res2 = await request(app).get("/api/v2/buildings/IKB/rooms");
+		expect(res2).to.have.property("status", OK);
+		expect(res2).to.have.deep.property("body", {
+			total: 0,
+			limit: 100,
+			offset: 0,
+			items: [],
+		});
+	});
+
+	it("GET /api/v2/buildings/{building}/rooms should return 404 on building does not exist", async function () {
+		const res = await request(app).get("/api/v2/buildings/does-not-exist/rooms");
+		expect(res).to.have.property("status", NOT_FOUND);
+		expect(res).to.have.deep.property("body", {
+			error: "Not found",
+			message: "no building with id 'does-not-exist'",
+		});
+	});
+
+	it("GET /api/v2/buildings/{building}/rooms should return 400 on invalid param request", async function () {
+		const res = await request(app).put("/api/v2/buildings/IKB").send({
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+		});
+
+		const res2 = await request(app).get("/api/v2/buildings/IKB/rooms").query({ limit: -1, offset: -1 });
+		expect(res2).to.have.property("status", BAD_REQUEST);
+		expect(res2).to.have.deep.property("body", {
+			error: "Invalid request parameters",
+			params: {
+				limit: "expected an integer between 1 and 5000",
+				offset: "expected an integer >= 0",
+			},
+		});
+	});
+
+	it("GET /api/v2/buildings/{building}/rooms/{room} should return 200 with rooms", async function () {
+		const res = await request(app).put("/api/v2/buildings/IKB").send({
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+		});
+		expect(res).to.have.property("status", CREATED);
+		expect(res).to.have.deep.property("body", {
+			id: "IKB",
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+			links: {
+				self: "/api/v2/buildings/IKB",
+				rooms: "/api/v2/buildings/IKB/rooms",
+			},
+		});
+
+		const res2 = await request(app).put("/api/v2/buildings/IKB/rooms/IKB_101").send({
+			building: "IKB",
+			number: "101",
+			type: "Lecture Hall",
+			furniture: "Fixed Tables/Movable Chairs",
+			href: "http://students.ubc.ca/campus/discover/buildings-and-classrooms/room/IKB-101",
+			seats: 40,
+		});
+		expect(res2).to.have.property("status", CREATED);
+		expect(res2).to.have.deep.property("body", {
+			id: "IKB_101",
+			building: "IKB",
+			number: "101",
+			type: "Lecture Hall",
+			furniture: "Fixed Tables/Movable Chairs",
+			href: "http://students.ubc.ca/campus/discover/buildings-and-classrooms/room/IKB-101",
+			seats: 40,
+			links: {
+				self: "/api/v2/buildings/IKB/rooms/IKB_101",
+				building: "/api/v2/buildings/IKB",
+			},
+		});
+
+		const res3 = await request(app).get("/api/v2/buildings/IKB/rooms/IKB_101");
+		expect(res3).to.have.property("status", OK);
+		expect(res3).to.have.deep.property("body", {
+			id: "IKB_101",
+			building: "IKB",
+			number: "101",
+			type: "Lecture Hall",
+			furniture: "Fixed Tables/Movable Chairs",
+			href: "http://students.ubc.ca/campus/discover/buildings-and-classrooms/room/IKB-101",
+			seats: 40,
+			links: {
+				self: "/api/v2/buildings/IKB/rooms/IKB_101",
+				building: "/api/v2/buildings/IKB",
+			},
+		});
+	});
+
+	it("PUT /api/v2/buildings/{building}/rooms/{room} should return 201 on created success", async function () {
+		const res = await request(app).put("/api/v2/buildings/IKB").send({
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+		});
+		expect(res).to.have.property("status", CREATED);
+		expect(res).to.have.deep.property("body", {
+			id: "IKB",
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+			links: {
+				self: "/api/v2/buildings/IKB",
+				rooms: "/api/v2/buildings/IKB/rooms",
+			},
+		});
+
+		const res2 = await request(app).put("/api/v2/buildings/IKB/rooms/IKB_101").send({
+			building: "IKB",
+			number: "101",
+			type: "Lecture Hall",
+			furniture: "Fixed Tables/Movable Chairs",
+			href: "http://students.ubc.ca/campus/discover/buildings-and-classrooms/room/IKB-101",
+			seats: 40,
+		});
+		expect(res2).to.have.property("status", CREATED);
+		expect(res2).to.have.deep.property("body", {
+			id: "IKB_101",
+			building: "IKB",
+			number: "101",
+			type: "Lecture Hall",
+			furniture: "Fixed Tables/Movable Chairs",
+			href: "http://students.ubc.ca/campus/discover/buildings-and-classrooms/room/IKB-101",
+			seats: 40,
+			links: {
+				self: "/api/v2/buildings/IKB/rooms/IKB_101",
+				building: "/api/v2/buildings/IKB",
+			},
+		});
+	});
+
+	it("DELETE /api/v2/buildings/{building}/rooms/{room} should return 200 on delete success", async function () {
+		const res = await request(app).put("/api/v2/buildings/IKB").send({
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+		});
+		expect(res).to.have.property("status", CREATED);
+		expect(res).to.have.deep.property("body", {
+			id: "IKB",
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+			links: {
+				self: "/api/v2/buildings/IKB",
+				rooms: "/api/v2/buildings/IKB/rooms",
+			},
+		});
+
+		const res2 = await request(app).put("/api/v2/buildings/IKB/rooms/IKB_101").send({
+			building: "IKB",
+			number: "101",
+			type: "Lecture Hall",
+			furniture: "Fixed Tables/Movable Chairs",
+			href: "http://students.ubc.ca/campus/discover/buildings-and-classrooms/room/IKB-101",
+			seats: 40,
+		});
+		expect(res2).to.have.property("status", CREATED);
+		expect(res2).to.have.deep.property("body", {
+			id: "IKB_101",
+			building: "IKB",
+			number: "101",
+			type: "Lecture Hall",
+			furniture: "Fixed Tables/Movable Chairs",
+			href: "http://students.ubc.ca/campus/discover/buildings-and-classrooms/room/IKB-101",
+			seats: 40,
+			links: {
+				self: "/api/v2/buildings/IKB/rooms/IKB_101",
+				building: "/api/v2/buildings/IKB",
+			},
+		});
+
+		const res3 = await request(app).delete("/api/v2/buildings/IKB/rooms/IKB_101");
+		expect(res3).to.have.property("status", OK);
+		expect(res3).to.have.deep.property("body", {
+			id: "IKB_101",
+			building: "IKB",
+			number: "101",
+			type: "Lecture Hall",
+			furniture: "Fixed Tables/Movable Chairs",
+			href: "http://students.ubc.ca/campus/discover/buildings-and-classrooms/room/IKB-101",
+			seats: 40,
+		});
+	});
+
+	it("DELETE /api/v2/buildings/{building}/rooms/{room} should return 404 when building exists but room does not", async function () {
+		await request(app).put("/api/v2/buildings/IKB").send({
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: 49.269,
+			lon: -123.253,
+		});
+
+		const res = await request(app).delete("/api/v2/buildings/IKB/rooms/does-not-exist");
+		expect(res).to.have.property("status", NOT_FOUND);
+		expect(res).to.have.deep.property("body", {
+			error: "Not found",
+			message: "no room with id 'does-not-exist'",
 		});
 	});
 });
