@@ -1,23 +1,12 @@
 import * as fs from "node:fs/promises";
 import { expect } from "chai";
-import request = require("supertest");
+import request from "supertest";
 import { StatusCodes } from "http-status-codes";
 import { Application, createApp } from "../src/App";
 import JSZip from "jszip";
-import { fileURLToPath } from "node:url";
 
-const {
-	OK, // 200
-	// Other common codes are:
-	CREATED, // 201
-	ACCEPTED, // 202
-	NO_CONTENT, // 204
-	BAD_REQUEST, // 400
-	NOT_FOUND, // 404
-	UNPROCESSABLE_ENTITY, // 422
-} = StatusCodes;
+const { OK, CREATED, ACCEPTED, NO_CONTENT, BAD_REQUEST, NOT_FOUND, UNPROCESSABLE_ENTITY } = StatusCodes;
 
-// Do not change datadir
 const datadir = "./data" as const;
 
 describe("REST API v1", function () {
@@ -46,32 +35,27 @@ describe("REST API v1", function () {
 	}
 
 	async function pollDataset(app: Application, id: string) {
-		const deadline = Date.now() + 5000; // 5s total
+		const deadline = Date.now() + 5000;
 		let res: request.Response | undefined;
 
 		while (Date.now() < deadline) {
 			res = await request(app).get(`/api/v1/datasets/${id}`);
 
-			// dataset record might not exist for a brief moment
 			if (res.status === NOT_FOUND) {
 				await new Promise((r) => setTimeout(r, 50));
 				continue;
 			}
 
-			// once it exists, it should be OK
 			expect(res).to.have.property("status", OK);
 
-			// if still processing, keep polling
 			if (res.body.status === "processing") {
 				await new Promise((r) => setTimeout(r, 50));
 				continue;
 			}
 
-			// finished (completed/failed)
 			return res;
 		}
 
-		// if we timed out, show last response if we have it
 		if (res) {
 			throw new Error(`pollDataset timed out. Last status=${res.status}, body=${JSON.stringify(res.body)}`);
 		}
@@ -79,7 +63,6 @@ describe("REST API v1", function () {
 	}
 
 	async function seedOneCourseAndSection(courseId = "CPSC210", sectionId = "s1") {
-		// course file: <courseId>.json
 		await fs.writeFile(
 			`${datadir}/${courseId}.json`,
 			JSON.stringify({
@@ -91,7 +74,6 @@ describe("REST API v1", function () {
 			})
 		);
 
-		// section file: <courseId>.<sectionId>.json
 		await fs.writeFile(
 			`${datadir}/${courseId}.${sectionId}.json`,
 			JSON.stringify({
@@ -107,14 +89,8 @@ describe("REST API v1", function () {
 		);
 	}
 
-	// Bulk upload data
 	it("POST /api/v1/datasets should respond 422 when kind is missing", async () => {
-		const zip = await makeZip([
-			{
-				path: "courses/data.json",
-				data: JSON.stringify({ result: [] }),
-			},
-		]);
+		const zip = await makeZip([{ path: "courses/data.json", data: JSON.stringify({ result: [] }) }]);
 
 		const res = await request(app).post("/api/v1/datasets").attach("archive", zip, "data.zip");
 
@@ -127,19 +103,19 @@ describe("REST API v1", function () {
 		});
 	});
 
-	it("POST /api/v1/datasets should respond 422 when kind is not course_offerings", async () => {
+	it("POST /api/v1/datasets should respond 422 when kind is invalid", async () => {
 		const zip = await makeZip([{ path: "courses/data.json", data: JSON.stringify({ result: [] }) }]);
 
 		const res = await request(app)
 			.post("/api/v1/datasets")
-			.field("kind", "sections") // wrong
+			.field("kind", "sections")
 			.attach("archive", zip, "data.zip");
 
 		expect(res).to.have.property("status", UNPROCESSABLE_ENTITY);
 		expect(res).to.have.deep.property("body", {
 			error: "Validation failed",
 			fields: {
-				kind: "expected to be course_offerings",
+				kind: "expected to be course_offerings or facilities",
 			},
 		});
 	});
@@ -186,18 +162,15 @@ describe("REST API v1", function () {
 			.attach("archive", zip, "data.zip");
 
 		expect(res).to.have.property("status", ACCEPTED);
-
 		expect(res.body).to.have.property("id").that.is.a("string");
 		const id = res.body.id as string;
 
-		// Only check required fields
 		expect(res.body).to.include({
 			status: "processing",
 			kind: "course_offerings",
 			message: "Processing in progress",
 		});
 
-		// ✅ IMPORTANT: wait for job to finish so afterEach cleanup doesn't race
 		await pollDataset(app, id);
 	});
 
@@ -215,7 +188,6 @@ describe("REST API v1", function () {
 		const done = await pollDataset(app, id);
 
 		expect(done.body.status).to.equal("failed");
-		// spec message text:
 		expect(done.body.message ?? done.body.error).to.equal("Data is not in a valid zip format");
 	});
 
@@ -238,11 +210,8 @@ describe("REST API v1", function () {
 
 	it("Dataset processing should skip invalid JSON files and files missing result", async () => {
 		const zip = await makeZip([
-			// invalid JSON file in courses/
 			{ path: "courses/bad.json", data: "{ not json" },
-			// missing result
 			{ path: "courses/noresult.json", data: JSON.stringify({ nope: [] }) },
-			// valid file
 			{
 				path: "courses/good.json",
 				data: JSON.stringify({
@@ -275,10 +244,8 @@ describe("REST API v1", function () {
 
 		const done = await pollDataset(app, id);
 
-		// Should NOT fail due to invalid files; it should complete
 		expect(done.body.status).to.equal("completed");
 
-		// Course id = Subject + Course => "CPSC210"
 		const courseRes = await request(app).get("/api/v1/courses/CPSC210");
 		expect(courseRes).to.have.property("status", OK);
 	});
@@ -331,12 +298,9 @@ describe("REST API v1", function () {
 		const done = await pollDataset(app, id);
 		expect(done.body.status).to.equal("completed");
 
-		// Course id = Subject + Course => "CPSC310"
 		const courseId = "CPSC310";
 		const courseRes = await request(app).get(`/api/v1/courses/${courseId}`);
 		expect(courseRes).to.have.property("status", OK);
-
-		// Most recent title should win (common interpretation: last processed wins)
 		expect(courseRes.body).to.include({
 			id: courseId,
 			dept: "CPSC",
@@ -344,7 +308,6 @@ describe("REST API v1", function () {
 			title: "Intro to SE (most recent)",
 		});
 
-		// Sections id = offering id
 		const s1 = await request(app).get(`/api/v1/courses/${courseId}/sections/offer-1`);
 		expect(s1).to.have.property("status", OK);
 		expect(s1.body).to.include({
@@ -362,7 +325,7 @@ describe("REST API v1", function () {
 		expect(overall.body).to.include({
 			id: "offer-overall",
 			instructor: "Staff",
-			year: 1900, // spec rule for Section === "overall"
+			year: 1900,
 			avg: 82,
 			pass: 200,
 			fail: 3,
@@ -370,12 +333,12 @@ describe("REST API v1", function () {
 		});
 	});
 
-	// Retrieve a list of courses (successful)
 	it("GET /api/v1/courses should respond with status OK and body list of courses", async () => {
 		const c1 = await request(app)
 			.put("/api/v1/courses/cpsc210")
 			.send({ title: "Software Construction", dept: "Computer Science", code: "210" });
 		expect(c1).to.have.property("status", CREATED);
+
 		const c2 = await request(app)
 			.put("/api/v1/courses/cpsc310")
 			.send({ title: "Introduction to Software Engineering", dept: "Computer Science", code: "310" });
@@ -412,7 +375,6 @@ describe("REST API v1", function () {
 		});
 	});
 
-	// Retrieve a list of courses (BAD_REQUEST)
 	it("GET /api/v1/courses should respond with status BAD_REQUEST and body error and params", async () => {
 		const res = await request(app).get("/api/v1/courses").query({ limit: -1, offset: -1 });
 		expect(res).to.have.property("status", BAD_REQUEST);
@@ -425,7 +387,6 @@ describe("REST API v1", function () {
 		});
 	});
 
-	// Retrieve a course (successful)
 	it("GET /api/v1/courses/{course} should respond with status OK and body course data", async () => {
 		await request(app)
 			.put("/api/v1/courses/cpsc210")
@@ -445,7 +406,6 @@ describe("REST API v1", function () {
 		});
 	});
 
-	// Retrieve a course (not found)
 	it("GET /api/v1/courses/{course} should respond with status NOT_FOUND and body error and message", async () => {
 		const res = await request(app).get("/api/v1/courses/cpcs210");
 		expect(res).to.have.property("status", NOT_FOUND);
@@ -455,7 +415,6 @@ describe("REST API v1", function () {
 		});
 	});
 
-	// Create or update a course (create successful)
 	it("PUT /api/v1/courses/{course} should respond with status CREATED and body course data", async () => {
 		const res2 = await request(app)
 			.put("/api/v1/courses/cpsc310")
@@ -473,22 +432,11 @@ describe("REST API v1", function () {
 		});
 	});
 
-	// Create or update a course (update successful)
 	it("PUT /api/v1/courses/{course} should respond with status NO_CONTENT and body no course data", async () => {
 		const res2 = await request(app)
 			.put("/api/v1/courses/cpsc310")
 			.send({ title: "Introduction to Software Engineering", dept: "Computer Science", code: "310" });
 		expect(res2).to.have.property("status", CREATED);
-		expect(res2).to.have.deep.property("body", {
-			id: "cpsc310",
-			title: "Introduction to Software Engineering",
-			dept: "Computer Science",
-			code: "310",
-			links: {
-				self: "/api/v1/courses/cpsc310",
-				sections: "/api/v1/courses/cpsc310/sections",
-			},
-		});
 
 		const res3 = await request(app)
 			.put("/api/v1/courses/cpsc310")
@@ -497,7 +445,6 @@ describe("REST API v1", function () {
 		expect(res3).to.have.deep.property("body", {});
 	});
 
-	// Create or update a course in an organization (validation error)
 	it("PUT /api/v1/courses/{course} should respond with status UNPROCESSABLE_ENTITY and body error and fields", async () => {
 		const res2 = await request(app).put("/api/v1/courses/cpsc310").send({});
 		expect(res2).to.have.property("status", UNPROCESSABLE_ENTITY);
@@ -533,22 +480,11 @@ describe("REST API v1", function () {
 		});
 	});
 
-	// Remove a course from an organization (successful)
 	it("DELETE /api/v1/courses/{course} should respond with status OK and body course data", async () => {
 		const res2 = await request(app)
 			.put("/api/v1/courses/cpsc310")
 			.send({ title: "Introduction to Software Engineering", dept: "Computer Science", code: "310" });
 		expect(res2).to.have.property("status", CREATED);
-		expect(res2).to.have.deep.property("body", {
-			id: "cpsc310",
-			title: "Introduction to Software Engineering",
-			dept: "Computer Science",
-			code: "310",
-			links: {
-				self: "/api/v1/courses/cpsc310",
-				sections: "/api/v1/courses/cpsc310/sections",
-			},
-		});
 
 		const res3 = await request(app).delete("/api/v1/courses/cpsc310");
 		expect(res3).to.have.property("status", OK);
@@ -564,7 +500,6 @@ describe("REST API v1", function () {
 		expect(res4).to.have.property("status", NOT_FOUND);
 	});
 
-	// Remove a course from an organization (not found)
 	it("DELETE /api/v1/courses/{course} should respond with status NOT_FOUND and error and message", async () => {
 		const res2 = await request(app).delete("/api/v1/courses/cpsc310");
 		expect(res2).to.have.property("status", NOT_FOUND);
@@ -574,22 +509,10 @@ describe("REST API v1", function () {
 		});
 	});
 
-	// Retrieve a list of sections for a course in an organization (successful)
 	it("GET /api/v1/courses/{course}/sections should respond with status OK and body section data", async () => {
-		const res2 = await request(app)
+		await request(app)
 			.put("/api/v1/courses/cpsc310")
 			.send({ title: "Introduction to Software Engineering", dept: "Computer Science", code: "310" });
-		expect(res2).to.have.property("status", CREATED);
-		expect(res2).to.have.deep.property("body", {
-			id: "cpsc310",
-			title: "Introduction to Software Engineering",
-			dept: "Computer Science",
-			code: "310",
-			links: {
-				self: "/api/v1/courses/cpsc310",
-				sections: "/api/v1/courses/cpsc310/sections",
-			},
-		});
 
 		await request(app)
 			.put("/api/v1/courses/cpsc310/sections/21w201")
@@ -597,6 +520,7 @@ describe("REST API v1", function () {
 		await request(app)
 			.put("/api/v1/courses/cpsc310/sections/21w202")
 			.send({ instructor: "bradley, nick", year: 2021, avg: 77.1, pass: 172, fail: 1, audit: 0 });
+
 		const res3 = await request(app).get("/api/v1/courses/cpsc310/sections");
 		expect(res3).to.have.property("status", OK);
 		expect(res3).to.have.deep.property("body", {
@@ -634,7 +558,6 @@ describe("REST API v1", function () {
 		});
 	});
 
-	// Retrieve a list of sections for a course in an organization (not found)
 	it("GET /api/v1/courses/{course}/sections should respond with status NOT_FOUND and error and message", async () => {
 		const res = await request(app).get("/api/v1/courses/cspc310/sections");
 		expect(res).to.have.property("status", NOT_FOUND);
@@ -644,22 +567,10 @@ describe("REST API v1", function () {
 		});
 	});
 
-	// Retrieve a list of courses (BAD_REQUEST)
 	it("GET /api/v1/courses/{course}/sections should respond with status BAD_REQUEST and body error and params", async () => {
-		const res2 = await request(app)
+		await request(app)
 			.put("/api/v1/courses/cpsc310")
 			.send({ title: "Introduction to Software Engineering", dept: "Computer Science", code: "310" });
-		expect(res2).to.have.property("status", CREATED);
-		expect(res2).to.have.deep.property("body", {
-			id: "cpsc310",
-			title: "Introduction to Software Engineering",
-			dept: "Computer Science",
-			code: "310",
-			links: {
-				self: "/api/v1/courses/cpsc310",
-				sections: "/api/v1/courses/cpsc310/sections",
-			},
-		});
 
 		await request(app)
 			.put("/api/v1/courses/cpsc310/sections/21w201")
@@ -679,26 +590,15 @@ describe("REST API v1", function () {
 		});
 	});
 
-	// Retrieve a section for a course in an organization (successful)
 	it("GET /api/v1/courses/{course}/sections/{section} should respond with status OK and body section data", async () => {
-		const res2 = await request(app)
+		await request(app)
 			.put("/api/v1/courses/cpsc310")
 			.send({ title: "Introduction to Software Engineering", dept: "Computer Science", code: "310" });
-		expect(res2).to.have.property("status", CREATED);
-		expect(res2).to.have.deep.property("body", {
-			id: "cpsc310",
-			title: "Introduction to Software Engineering",
-			dept: "Computer Science",
-			code: "310",
-			links: {
-				self: "/api/v1/courses/cpsc310",
-				sections: "/api/v1/courses/cpsc310/sections",
-			},
-		});
 
 		await request(app)
 			.put("/api/v1/courses/cpsc310/sections/21w201")
 			.send({ instructor: "holmes, reid", year: 2021, avg: 76.4, pass: 167, fail: 3, audit: 1 });
+
 		const res3 = await request(app).get("/api/v1/courses/cpsc310/sections/21w201");
 		expect(res3).to.have.property("status", OK);
 		expect(res3).to.have.deep.property("body", {
@@ -716,7 +616,6 @@ describe("REST API v1", function () {
 		});
 	});
 
-	// Retrieve a list of sections for a course in an organization (not found)
 	it("GET /api/v1/orgs/{org}/courses/{course}/sections/{section} should respond with status NOT_FOUND and error and message", async () => {
 		const res = await request(app).get("/api/v1/courses/cs310/sections/21w201");
 		expect(res).to.have.property("status", NOT_FOUND);
@@ -725,20 +624,9 @@ describe("REST API v1", function () {
 			message: "no course with id 'cs310'",
 		});
 
-		const res2 = await request(app)
+		await request(app)
 			.put("/api/v1/courses/cpsc310")
 			.send({ title: "Introduction to Software Engineering", dept: "Computer Science", code: "310" });
-		expect(res2).to.have.property("status", CREATED);
-		expect(res2).to.have.deep.property("body", {
-			id: "cpsc310",
-			title: "Introduction to Software Engineering",
-			dept: "Computer Science",
-			code: "310",
-			links: {
-				self: "/api/v1/courses/cpsc310",
-				sections: "/api/v1/courses/cpsc310/sections",
-			},
-		});
 
 		const res3 = await request(app).get("/api/v1/courses/cpsc310/sections/21w201");
 		expect(res3).to.have.property("status", NOT_FOUND);
@@ -748,22 +636,10 @@ describe("REST API v1", function () {
 		});
 	});
 
-	// Create or replace a section for a course in an organization (create successful)
 	it("PUT /api/v1/courses/{course}/sections/{section} should respond with status CREATED and body section data", async () => {
-		const res2 = await request(app)
+		await request(app)
 			.put("/api/v1/courses/cpsc310")
 			.send({ title: "Introduction to Software Engineering", dept: "Computer Science", code: "310" });
-		expect(res2).to.have.property("status", CREATED);
-		expect(res2).to.have.deep.property("body", {
-			id: "cpsc310",
-			title: "Introduction to Software Engineering",
-			dept: "Computer Science",
-			code: "310",
-			links: {
-				self: "/api/v1/courses/cpsc310",
-				sections: "/api/v1/courses/cpsc310/sections",
-			},
-		});
 
 		const res3 = await request(app)
 			.put("/api/v1/courses/cpsc310/sections/21w201")
@@ -784,40 +660,14 @@ describe("REST API v1", function () {
 		});
 	});
 
-	// Create or replace a section for a course in an organization (update successful)
 	it("PUT /api/v1/courses/{course}/sections/{section} should respond with status NO_CONTENT and body no section data", async () => {
-		const res2 = await request(app)
+		await request(app)
 			.put("/api/v1/courses/cpsc310")
 			.send({ title: "Introduction to Software Engineering", dept: "Computer Science", code: "310" });
-		expect(res2).to.have.property("status", CREATED);
-		expect(res2).to.have.deep.property("body", {
-			id: "cpsc310",
-			title: "Introduction to Software Engineering",
-			dept: "Computer Science",
-			code: "310",
-			links: {
-				self: "/api/v1/courses/cpsc310",
-				sections: "/api/v1/courses/cpsc310/sections",
-			},
-		});
 
-		const res3 = await request(app)
+		await request(app)
 			.put("/api/v1/courses/cpsc310/sections/21w201")
 			.send({ instructor: "holmes, reid", year: 2021, avg: 76.4, pass: 167, fail: 3, audit: 1 });
-		expect(res3).to.have.property("status", CREATED);
-		expect(res3).to.have.deep.property("body", {
-			id: "21w201",
-			instructor: "holmes, reid",
-			year: 2021,
-			avg: 76.4,
-			pass: 167,
-			fail: 3,
-			audit: 1,
-			links: {
-				self: "/api/v1/courses/cpsc310/sections/21w201",
-				course: "/api/v1/courses/cpsc310",
-			},
-		});
 
 		const res4 = await request(app)
 			.put("/api/v1/courses/cpsc310/sections/21w201")
@@ -826,7 +676,6 @@ describe("REST API v1", function () {
 		expect(res4).to.have.deep.property("body", {});
 	});
 
-	// Create or replace a section for a course in an organization (not found)
 	it("PUT /api/v1/courses/{course}/sections/{section} should respond with status NOT_FOUND and error and message", async () => {
 		const res = await request(app)
 			.put("/api/v1/courses/cpsc310/sections/21w201")
@@ -838,22 +687,10 @@ describe("REST API v1", function () {
 		});
 	});
 
-	// Create or replace a section for a course in an organization (validation error)
 	it("PUT /api/v1/courses/{course}/sections/{section} should respond with status UNPROCESSABLE_ENTITY and error and message", async () => {
-		const res2 = await request(app)
+		await request(app)
 			.put("/api/v1/courses/cpsc310")
 			.send({ title: "Introduction to Software Engineering", dept: "Computer Science", code: "310" });
-		expect(res2).to.have.property("status", CREATED);
-		expect(res2).to.have.deep.property("body", {
-			id: "cpsc310",
-			title: "Introduction to Software Engineering",
-			dept: "Computer Science",
-			code: "310",
-			links: {
-				self: "/api/v1/courses/cpsc310",
-				sections: "/api/v1/courses/cpsc310/sections",
-			},
-		});
 
 		const res3 = await request(app).put("/api/v1/courses/cpsc310/sections/21w201").send({});
 		expect(res3).to.have.property("status", UNPROCESSABLE_ENTITY);
@@ -902,40 +739,14 @@ describe("REST API v1", function () {
 		});
 	});
 
-	// Remove a section from a course within an organization (successful)
 	it("DELETE /api/v1/courses/{course}/sections/{section} should respond with status OK and body section data", async () => {
-		const res2 = await request(app)
+		await request(app)
 			.put("/api/v1/courses/cpsc310")
 			.send({ title: "Introduction to Software Engineering", dept: "Computer Science", code: "310" });
-		expect(res2).to.have.property("status", CREATED);
-		expect(res2).to.have.deep.property("body", {
-			id: "cpsc310",
-			title: "Introduction to Software Engineering",
-			dept: "Computer Science",
-			code: "310",
-			links: {
-				self: "/api/v1/courses/cpsc310",
-				sections: "/api/v1/courses/cpsc310/sections",
-			},
-		});
 
-		const res3 = await request(app)
+		await request(app)
 			.put("/api/v1/courses/cpsc310/sections/21w201")
 			.send({ instructor: "holmes, reid", year: 2021, avg: 76.4, pass: 167, fail: 3, audit: 1 });
-		expect(res3).to.have.property("status", CREATED);
-		expect(res3).to.have.deep.property("body", {
-			id: "21w201",
-			instructor: "holmes, reid",
-			year: 2021,
-			avg: 76.4,
-			pass: 167,
-			fail: 3,
-			audit: 1,
-			links: {
-				self: "/api/v1/courses/cpsc310/sections/21w201",
-				course: "/api/v1/courses/cpsc310",
-			},
-		});
 
 		const res4 = await request(app).delete("/api/v1/courses/cpsc310/sections/21w201");
 		expect(res4).to.have.property("status", OK);
@@ -950,22 +761,10 @@ describe("REST API v1", function () {
 		});
 	});
 
-	// Remove a section from a course within an organization (not found)
 	it("DELETE /api/v1/courses/{course}/sections/{section} should respond with status NOT_FOUND and error and message", async () => {
-		const res2 = await request(app)
+		await request(app)
 			.put("/api/v1/courses/cpsc310")
 			.send({ title: "Introduction to Software Engineering", dept: "Computer Science", code: "310" });
-		expect(res2).to.have.property("status", CREATED);
-		expect(res2).to.have.deep.property("body", {
-			id: "cpsc310",
-			title: "Introduction to Software Engineering",
-			dept: "Computer Science",
-			code: "310",
-			links: {
-				self: "/api/v1/courses/cpsc310",
-				sections: "/api/v1/courses/cpsc310/sections",
-			},
-		});
 
 		const res3 = await request(app).delete("/api/v1/courses/cpsc310/sections/21w201");
 		expect(res3).to.have.property("status", NOT_FOUND);
@@ -1006,9 +805,7 @@ describe("REST API v1", function () {
 					],
 				}),
 			},
-			// invalid JSON => should be skipped by processing logic
 			{ path: "courses/bad.json", data: "{ not json" },
-			// missing result => should be skipped
 			{ path: "courses/noresult.json", data: JSON.stringify({ nope: [] }) },
 		]);
 
@@ -1023,18 +820,12 @@ describe("REST API v1", function () {
 		const done = await pollDataset(app, id);
 		expect(done.body.status).to.equal("completed");
 
-		// Assert shape + some exact values your code sets
 		expect(done.body).to.have.property("stats");
 		expect(done.body.stats).to.include({
 			files_total: 3,
-			files_processed: 1, // only a.json had valid JSON + result
+			files_processed: 1,
 		});
-
-		// Your code currently never increments files_skipped (bug),
-		// but it is still returned and should exist as a number.
 		expect(done.body.stats.files_skipped).to.be.a("number");
-
-		// Seen/added counts (your code sets these based on offerings)
 		expect(done.body.stats.courses_seen).to.equal(1);
 		expect(done.body.stats.sections_seen).to.equal(1);
 		expect(done.body.stats.courses_added).to.equal(1);
@@ -1150,7 +941,7 @@ describe("REST API v1", function () {
 			.send({
 				kind: "course_offerings",
 				query: {
-					WHERE: { IS: { dept: "C*PSC" } }, // asterisk in middle
+					WHERE: { IS: { dept: "C*PSC" } },
 					OPTIONS: { COLUMNS: ["dept"] },
 				},
 			});
@@ -1165,7 +956,6 @@ describe("REST API v1", function () {
 		await seedOneCourseAndSection("CPSC210", "s1");
 		await seedOneCourseAndSection("MATH200", "s2");
 
-		// Make MATH course different dept/title for matching
 		await fs.writeFile(
 			`${datadir}/MATH200.json`,
 			JSON.stringify({
@@ -1182,7 +972,7 @@ describe("REST API v1", function () {
 			.send({
 				kind: "course_offerings",
 				query: {
-					WHERE: { IS: { dept: "CP*" } }, // starts with CP
+					WHERE: { IS: { dept: "CP*" } },
 					OPTIONS: { COLUMNS: ["dept", "code"] },
 				},
 			});
@@ -1192,7 +982,6 @@ describe("REST API v1", function () {
 	});
 
 	it("POST /api/v1/search should ORDER results by a key in COLUMNS", async () => {
-		// two sections with different avg
 		await seedOneCourseAndSection("CPSC210", "s1");
 		await fs.writeFile(
 			`${datadir}/CPSC210.s2.json`,
@@ -1225,7 +1014,6 @@ describe("REST API v1", function () {
 	it("POST /api/v1/search should return 413 when results > 5000", async function () {
 		this.timeout(15000);
 
-		// Create one course
 		await fs.writeFile(
 			`${datadir}/CPSC210.json`,
 			JSON.stringify({
@@ -1237,7 +1025,6 @@ describe("REST API v1", function () {
 			})
 		);
 
-		// Create 5001 sections
 		const writes: Promise<any>[] = [];
 		for (let i = 0; i < 5001; i++) {
 			writes.push(
@@ -1307,17 +1094,6 @@ describe("REST API v1", function () {
 			lon: -123.253,
 		});
 		expect(res).to.have.property("status", CREATED);
-		expect(res).to.have.deep.property("body", {
-			id: "IKB",
-			name: "Irving K. Barber Learning Centre",
-			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
-			lat: 49.269,
-			lon: -123.253,
-			links: {
-				self: "/api/v2/buildings/IKB",
-				rooms: "/api/v2/buildings/IKB/rooms",
-			},
-		});
 
 		const res2 = await request(app).get("/api/v2/buildings/IKB");
 		expect(res2).to.have.property("status", OK);
@@ -1365,23 +1141,11 @@ describe("REST API v1", function () {
 	});
 
 	it("PUT /api/v2/buildings/{building} should return 204 on updated success", async function () {
-		const res = await request(app).put("/api/v2/buildings/IKB").send({
+		await request(app).put("/api/v2/buildings/IKB").send({
 			name: "Irving K. Barber Learning Centre",
 			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
 			lat: 49.269,
 			lon: -123.253,
-		});
-		expect(res).to.have.property("status", CREATED);
-		expect(res).to.have.deep.property("body", {
-			id: "IKB",
-			name: "Irving K. Barber Learning Centre",
-			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
-			lat: 49.269,
-			lon: -123.253,
-			links: {
-				self: "/api/v2/buildings/IKB",
-				rooms: "/api/v2/buildings/IKB/rooms",
-			},
 		});
 
 		const res2 = await request(app).put("/api/v2/buildings/IKB").send({
@@ -1423,23 +1187,11 @@ describe("REST API v1", function () {
 	});
 
 	it("DELETE /api/v2/buildings/{building} should return 200 on delete success", async function () {
-		const res = await request(app).put("/api/v2/buildings/IKB").send({
+		await request(app).put("/api/v2/buildings/IKB").send({
 			name: "Irving K. Barber Learning Centre",
 			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
 			lat: 49.269,
 			lon: -123.253,
-		});
-		expect(res).to.have.property("status", CREATED);
-		expect(res).to.have.deep.property("body", {
-			id: "IKB",
-			name: "Irving K. Barber Learning Centre",
-			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
-			lat: 49.269,
-			lon: -123.253,
-			links: {
-				self: "/api/v2/buildings/IKB",
-				rooms: "/api/v2/buildings/IKB/rooms",
-			},
 		});
 
 		const res2 = await request(app).delete("/api/v2/buildings/IKB");
@@ -1463,23 +1215,11 @@ describe("REST API v1", function () {
 	});
 
 	it("GET /api/v2/buildings/{building}/rooms should 200 on success", async function () {
-		const res = await request(app).put("/api/v2/buildings/IKB").send({
+		await request(app).put("/api/v2/buildings/IKB").send({
 			name: "Irving K. Barber Learning Centre",
 			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
 			lat: 49.269,
 			lon: -123.253,
-		});
-		expect(res).to.have.property("status", CREATED);
-		expect(res).to.have.deep.property("body", {
-			id: "IKB",
-			name: "Irving K. Barber Learning Centre",
-			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
-			lat: 49.269,
-			lon: -123.253,
-			links: {
-				self: "/api/v2/buildings/IKB",
-				rooms: "/api/v2/buildings/IKB/rooms",
-			},
 		});
 
 		const res2 = await request(app).get("/api/v2/buildings/IKB/rooms");
@@ -1502,7 +1242,7 @@ describe("REST API v1", function () {
 	});
 
 	it("GET /api/v2/buildings/{building}/rooms should return 400 on invalid param request", async function () {
-		const res = await request(app).put("/api/v2/buildings/IKB").send({
+		await request(app).put("/api/v2/buildings/IKB").send({
 			name: "Irving K. Barber Learning Centre",
 			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
 			lat: 49.269,
@@ -1521,23 +1261,11 @@ describe("REST API v1", function () {
 	});
 
 	it("GET /api/v2/buildings/{building}/rooms/{room} should return 200 with rooms", async function () {
-		const res = await request(app).put("/api/v2/buildings/IKB").send({
+		await request(app).put("/api/v2/buildings/IKB").send({
 			name: "Irving K. Barber Learning Centre",
 			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
 			lat: 49.269,
 			lon: -123.253,
-		});
-		expect(res).to.have.property("status", CREATED);
-		expect(res).to.have.deep.property("body", {
-			id: "IKB",
-			name: "Irving K. Barber Learning Centre",
-			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
-			lat: 49.269,
-			lon: -123.253,
-			links: {
-				self: "/api/v2/buildings/IKB",
-				rooms: "/api/v2/buildings/IKB/rooms",
-			},
 		});
 
 		const res2 = await request(app).put("/api/v2/buildings/IKB/rooms/IKB_101").send({
@@ -1549,19 +1277,6 @@ describe("REST API v1", function () {
 			seats: 40,
 		});
 		expect(res2).to.have.property("status", CREATED);
-		expect(res2).to.have.deep.property("body", {
-			id: "IKB_101",
-			building: "IKB",
-			number: "101",
-			type: "Lecture Hall",
-			furniture: "Fixed Tables/Movable Chairs",
-			href: "http://students.ubc.ca/campus/discover/buildings-and-classrooms/room/IKB-101",
-			seats: 40,
-			links: {
-				self: "/api/v2/buildings/IKB/rooms/IKB_101",
-				building: "/api/v2/buildings/IKB",
-			},
-		});
 
 		const res3 = await request(app).get("/api/v2/buildings/IKB/rooms/IKB_101");
 		expect(res3).to.have.property("status", OK);
@@ -1581,23 +1296,11 @@ describe("REST API v1", function () {
 	});
 
 	it("PUT /api/v2/buildings/{building}/rooms/{room} should return 201 on created success", async function () {
-		const res = await request(app).put("/api/v2/buildings/IKB").send({
+		await request(app).put("/api/v2/buildings/IKB").send({
 			name: "Irving K. Barber Learning Centre",
 			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
 			lat: 49.269,
 			lon: -123.253,
-		});
-		expect(res).to.have.property("status", CREATED);
-		expect(res).to.have.deep.property("body", {
-			id: "IKB",
-			name: "Irving K. Barber Learning Centre",
-			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
-			lat: 49.269,
-			lon: -123.253,
-			links: {
-				self: "/api/v2/buildings/IKB",
-				rooms: "/api/v2/buildings/IKB/rooms",
-			},
 		});
 
 		const res2 = await request(app).put("/api/v2/buildings/IKB/rooms/IKB_101").send({
@@ -1625,46 +1328,20 @@ describe("REST API v1", function () {
 	});
 
 	it("DELETE /api/v2/buildings/{building}/rooms/{room} should return 200 on delete success", async function () {
-		const res = await request(app).put("/api/v2/buildings/IKB").send({
+		await request(app).put("/api/v2/buildings/IKB").send({
 			name: "Irving K. Barber Learning Centre",
 			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
 			lat: 49.269,
 			lon: -123.253,
-		});
-		expect(res).to.have.property("status", CREATED);
-		expect(res).to.have.deep.property("body", {
-			id: "IKB",
-			name: "Irving K. Barber Learning Centre",
-			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
-			lat: 49.269,
-			lon: -123.253,
-			links: {
-				self: "/api/v2/buildings/IKB",
-				rooms: "/api/v2/buildings/IKB/rooms",
-			},
 		});
 
-		const res2 = await request(app).put("/api/v2/buildings/IKB/rooms/IKB_101").send({
+		await request(app).put("/api/v2/buildings/IKB/rooms/IKB_101").send({
 			building: "IKB",
 			number: "101",
 			type: "Lecture Hall",
 			furniture: "Fixed Tables/Movable Chairs",
 			href: "http://students.ubc.ca/campus/discover/buildings-and-classrooms/room/IKB-101",
 			seats: 40,
-		});
-		expect(res2).to.have.property("status", CREATED);
-		expect(res2).to.have.deep.property("body", {
-			id: "IKB_101",
-			building: "IKB",
-			number: "101",
-			type: "Lecture Hall",
-			furniture: "Fixed Tables/Movable Chairs",
-			href: "http://students.ubc.ca/campus/discover/buildings-and-classrooms/room/IKB-101",
-			seats: 40,
-			links: {
-				self: "/api/v2/buildings/IKB/rooms/IKB_101",
-				building: "/api/v2/buildings/IKB",
-			},
 		});
 
 		const res3 = await request(app).delete("/api/v2/buildings/IKB/rooms/IKB_101");
