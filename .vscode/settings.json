@@ -20,5 +20,6 @@
 	"eslint.run": "onSave",
 	"prettier.useTabs": true,
 	"mochaExplorer.files": "test/**/*.spec.ts",
-	"mochaExplorer.require": "ts-node/register"
+    "mochaExplorer.require": "ts-node/register",
+    "typescript.tsdk": "node_modules\\typescript\\lib"
 }

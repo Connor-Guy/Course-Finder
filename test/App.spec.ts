@@ -89,6 +89,66 @@ describe("REST API v1", function () {
 		);
 	}
 
+	async function seedBuilding(buildingID: string, name: string, address: string, lat: number, lon: number) {
+		const res = await request(app).put(`/api/v2/buildings/${buildingID}`).send({
+			name,
+			address,
+			lat,
+			lon,
+		});
+		expect(res).to.have.property("status", CREATED);
+	}
+
+	async function seedRoom(
+		buildingID: string,
+		roomID: string,
+		number: string,
+		seats: number,
+		type = "Lecture Hall",
+		furniture = "Movable Chairs",
+		href = `http://example.com/${buildingID}/${roomID}`
+	) {
+		const res = await request(app).put(`/api/v2/buildings/${buildingID}/rooms/${roomID}`).send({
+			building: buildingID,
+			number,
+			type,
+			furniture,
+			href,
+			seats,
+		});
+		expect(res).to.have.property("status", CREATED);
+	}
+
+	async function seedCourse(courseID: string, title: string, dept: string, code: string) {
+		const res = await request(app).put(`/api/v1/courses/${courseID}`).send({
+			title,
+			dept,
+			code,
+		});
+		expect(res).to.have.property("status", CREATED);
+	}
+
+	async function seedSection(
+		courseID: string,
+		sectionID: string,
+		instructor: string,
+		year: number,
+		avg: number,
+		pass = 100,
+		fail = 0,
+		audit = 0
+	) {
+		const res = await request(app).put(`/api/v1/courses/${courseID}/sections/${sectionID}`).send({
+			instructor,
+			year,
+			avg,
+			pass,
+			fail,
+			audit,
+		});
+		expect(res).to.have.property("status", CREATED);
+	}
+
 	it("POST /api/v1/datasets should respond 422 when kind is missing", async () => {
 		const zip = await makeZip([{ path: "courses/data.json", data: JSON.stringify({ result: [] }) }]);
 
@@ -1202,6 +1262,7 @@ describe("REST API v1", function () {
 			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
 			lat: 49.269,
 			lon: -123.253,
+			rooms: 0,
 		});
 	});
 
@@ -1370,6 +1431,252 @@ describe("REST API v1", function () {
 		expect(res).to.have.deep.property("body", {
 			error: "Not found",
 			message: "no room with id 'does-not-exist'",
+		});
+	});
+
+	it("POST /api/v2/search should return 422 when kind is missing", async () => {
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				query: {
+					WHERE: {},
+					OPTIONS: {
+						COLUMNS: ["building", "number", "seats"],
+					},
+				},
+			});
+
+		expect(res).to.have.property("status", UNPROCESSABLE_ENTITY);
+		expect(res.body).to.deep.equal({
+			error: "Validation failed",
+			fields: {
+				kind: "required but missing",
+			},
+		});
+	});
+
+	it("POST /api/v2/search should query facilities rows with filtering and multi-key ORDER", async () => {
+		await seedBuilding(
+			"IKB",
+			"Irving K. Barber Learning Centre",
+			"1961 East Mall, Vancouver, BC V6T 1Z1",
+			49.269,
+			-123.253
+		);
+		await seedBuilding(
+			"DMP",
+			"Hugh Dempster Pavilion",
+			"6245 Agronomy Road, Vancouver, BC V6T 1Z4",
+			49.26125,
+			-123.24807
+		);
+
+		await seedRoom("IKB", "IKB_101", "101", 40);
+		await seedRoom("IKB", "IKB_102", "102", 20);
+		await seedRoom("DMP", "DMP_110", "110", 30);
+
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				kind: "facilities",
+				query: {
+					WHERE: { GT: { seats: 25 } },
+					OPTIONS: {
+						COLUMNS: ["building", "number", "seats"],
+						ORDER: {
+							dir: "UP",
+							keys: ["seats", "building", "number"],
+						},
+					},
+				},
+			});
+
+		expect(res).to.have.property("status", OK);
+		expect(res.body).to.deep.equal([
+			{ building: "DMP", number: "110", seats: 30 },
+			{ building: "IKB", number: "101", seats: 40 },
+		]);
+	});
+
+	it("POST /api/v2/search should support facilities GROUP with MAX and COUNT", async () => {
+		await seedBuilding(
+			"IKB",
+			"Irving K. Barber Learning Centre",
+			"1961 East Mall, Vancouver, BC V6T 1Z1",
+			49.269,
+			-123.253
+		);
+		await seedBuilding(
+			"DMP",
+			"Hugh Dempster Pavilion",
+			"6245 Agronomy Road, Vancouver, BC V6T 1Z4",
+			49.26125,
+			-123.24807
+		);
+
+		await seedRoom("IKB", "IKB_101", "101", 40);
+		await seedRoom("IKB", "IKB_102", "102", 20);
+		await seedRoom("DMP", "DMP_110", "110", 30);
+
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				kind: "facilities",
+				query: {
+					WHERE: {},
+					OPTIONS: {
+						COLUMNS: ["name", "maxSeats", "roomCount"],
+						ORDER: {
+							dir: "DOWN",
+							keys: ["maxSeats", "name"],
+						},
+					},
+					TRANSFORMATIONS: {
+						GROUP: ["name"],
+						APPLY: [{ maxSeats: { MAX: "seats" } }, { roomCount: { COUNT: "number" } }],
+					},
+				},
+			});
+
+		expect(res).to.have.property("status", OK);
+		expect(res.body).to.deep.equal([
+			{ name: "Irving K. Barber Learning Centre", maxSeats: 40, roomCount: 2 },
+			{ name: "Hugh Dempster Pavilion", maxSeats: 30, roomCount: 1 },
+		]);
+	});
+
+	it("POST /api/v2/search should support course_offerings multi-key ORDER", async () => {
+		await seedCourse("cpsc210", "Software Construction", "CPSC", "210");
+		await seedCourse("math200", "Calculus III", "MATH", "200");
+
+		await seedSection("cpsc210", "s1", "holmes", 2023, 85);
+		await seedSection("cpsc210", "s2", "wolfman", 2022, 80);
+		await seedSection("math200", "s1", "newton", 2022, 90);
+
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				kind: "course_offerings",
+				query: {
+					WHERE: {},
+					OPTIONS: {
+						COLUMNS: ["dept", "year", "avg"],
+						ORDER: {
+							dir: "UP",
+							keys: ["year", "avg", "dept"],
+						},
+					},
+				},
+			});
+
+		expect(res).to.have.property("status", OK);
+		expect(res.body).to.deep.equal([
+			{ dept: "CPSC", year: 2022, avg: 80 },
+			{ dept: "MATH", year: 2022, avg: 90 },
+			{ dept: "CPSC", year: 2023, avg: 85 },
+		]);
+	});
+
+	it("POST /api/v2/search should support course_offerings GROUP with AVG", async () => {
+		await seedCourse("cpsc210", "Software Construction", "CPSC", "210");
+		await seedCourse("cpsc213", "Introduction to Computer Systems", "CPSC", "213");
+		await seedCourse("math200", "Calculus III", "MATH", "200");
+
+		await seedSection("cpsc210", "s1", "holmes", 2022, 80);
+		await seedSection("cpsc210", "s2", "wolfman", 2023, 81);
+		await seedSection("cpsc213", "s1", "reid", 2022, 80);
+		await seedSection("math200", "s1", "newton", 2022, 90);
+
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				kind: "course_offerings",
+				query: {
+					WHERE: {},
+					OPTIONS: {
+						COLUMNS: ["dept", "overallAvg"],
+						ORDER: {
+							dir: "UP",
+							keys: ["dept"],
+						},
+					},
+					TRANSFORMATIONS: {
+						GROUP: ["dept"],
+						APPLY: [{ overallAvg: { AVG: "avg" } }],
+					},
+				},
+			});
+
+		expect(res).to.have.property("status", OK);
+		expect(res.body).to.deep.equal([
+			{ dept: "CPSC", overallAvg: 80.33 },
+			{ dept: "MATH", overallAvg: 90 },
+		]);
+	});
+
+	it("POST /api/v2/search should return 400 when AVG uses a string field", async () => {
+		await seedBuilding(
+			"IKB",
+			"Irving K. Barber Learning Centre",
+			"1961 East Mall, Vancouver, BC V6T 1Z1",
+			49.269,
+			-123.253
+		);
+		await seedRoom("IKB", "IKB_101", "101", 40);
+
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				kind: "facilities",
+				query: {
+					WHERE: {},
+					OPTIONS: {
+						COLUMNS: ["name", "badAvg"],
+					},
+					TRANSFORMATIONS: {
+						GROUP: ["name"],
+						APPLY: [{ badAvg: { AVG: "name" } }],
+					},
+				},
+			});
+
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res.body).to.deep.equal({
+			error: "Invalid query",
+			message: "AVG must use an mfield",
+		});
+	});
+
+	it("POST /api/v2/search should return 400 when an ORDER key is not in COLUMNS", async () => {
+		await seedBuilding(
+			"IKB",
+			"Irving K. Barber Learning Centre",
+			"1961 East Mall, Vancouver, BC V6T 1Z1",
+			49.269,
+			-123.253
+		);
+		await seedRoom("IKB", "IKB_101", "101", 40);
+
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				kind: "facilities",
+				query: {
+					WHERE: {},
+					OPTIONS: {
+						COLUMNS: ["building", "seats"],
+						ORDER: {
+							dir: "UP",
+							keys: ["number"],
+						},
+					},
+				},
+			});
+
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res.body).to.deep.equal({
+			error: "Invalid query",
+			message: "Each ORDER key must be in COLUMNS",
 		});
 	});
 });

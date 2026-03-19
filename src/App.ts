@@ -3,6 +3,8 @@ import express = require("express");
 import cors = require("cors");
 import multer = require("multer");
 import JSZip = require("jszip");
+import * as http from "node:http";
+import { Decimal } from "decimal.js";
 
 /**
  * Express application.
@@ -75,6 +77,119 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		} catch {
 			return false;
 		}
+	}
+
+	const TEAM_NUMBER = "077"; // change this if your actual team number is different
+
+	type GeoPoint = {
+		lat: number;
+		lon: number;
+	};
+
+	type BuildingRecord = {
+		id: string;
+		name: string;
+		address: string;
+		lat: number;
+		lon: number;
+		links: {
+			self: string;
+			rooms: string;
+		};
+	};
+
+	type RoomRecord = {
+		id: string;
+		building: string;
+		number: string;
+		seats: number;
+		type: string;
+		furniture: string;
+		href: string;
+		links: {
+			self: string;
+			building: string;
+		};
+	};
+
+	function buildingPath(buildingID: string): string {
+		return `${datadir}/${buildingID}.building.json`;
+	}
+
+	function roomPath(buildingID: string, roomID: string): string {
+		return `${datadir}/${buildingID}.${roomID}.room.json`;
+	}
+
+	function isCourseFile(file: string): boolean {
+		return (
+			file.endsWith(".json") &&
+			!file.endsWith(".building.json") &&
+			!file.endsWith(".room.json") &&
+			file !== "datasets.json" &&
+			file.split(".").length === 2
+		);
+	}
+
+	function isSectionFile(file: string, courseID?: string): boolean {
+		const matchesShape =
+			file.endsWith(".json") &&
+			!file.endsWith(".building.json") &&
+			!file.endsWith(".room.json") &&
+			file.split(".").length === 3;
+
+		return matchesShape && (courseID === undefined || file.startsWith(`${courseID}.`));
+	}
+
+	function isBuildingFile(file: string): boolean {
+		return file.endsWith(".building.json");
+	}
+
+	function isRoomFile(file: string, buildingID?: string): boolean {
+		return file.endsWith(".room.json") && (buildingID === undefined || file.startsWith(`${buildingID}.`));
+	}
+
+	async function readJsonIfExists<T>(path: string): Promise<T | null> {
+		try {
+			const raw = await fs.readFile(path, "utf-8");
+			return JSON.parse(raw) as T;
+		} catch {
+			return null;
+		}
+	}
+
+	async function geolocateAddress(address: string): Promise<GeoPoint | null> {
+		const url = `http://cs310.students.cs.ubc.ca:11316/api/v1/project_team${TEAM_NUMBER}/${encodeURIComponent(address)}`;
+
+		return new Promise((resolve) => {
+			http
+				.get(url, (resp) => {
+					let raw = "";
+					resp.setEncoding("utf8");
+
+					resp.on("data", (chunk) => {
+						raw += chunk;
+					});
+
+					resp.on("end", () => {
+						if (resp.statusCode !== 200) {
+							resolve(null);
+							return;
+						}
+
+						try {
+							const parsed = JSON.parse(raw);
+							if (typeof parsed?.lat === "number" && typeof parsed?.lon === "number") {
+								resolve({ lat: parsed.lat, lon: parsed.lon });
+								return;
+							}
+							resolve(null);
+						} catch {
+							resolve(null);
+						}
+					});
+				})
+				.on("error", () => resolve(null));
+		});
 	}
 
 	// Helpers for dataset
@@ -360,7 +475,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 	async function processFacilitiesZip(datasetId: string, zipBuffer: Buffer): Promise<void> {
 		const parse5 = await import("parse5");
 		const all = await readDatasets();
-		const rec = all[datasetId] as any;
+		const rec = all[datasetId] as DatasetRecord & { kind: "facilities"; stats: FacilitiesUploadStats };
 		if (!rec) return;
 
 		if (rec.kind !== "facilities") {
@@ -373,9 +488,12 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		};
 
 		const getTextContent = (node: any): string => {
-			if (node.value && node.nodeName === "#text") return node.value;
+			if (node?.nodeName === "#text" && typeof node.value === "string") {
+				return node.value;
+			}
+
 			let text = "";
-			if (node.childNodes && Array.isArray(node.childNodes)) {
+			if (node?.childNodes && Array.isArray(node.childNodes)) {
 				for (const child of node.childNodes) {
 					text += getTextContent(child);
 				}
@@ -384,28 +502,40 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		};
 
 		const getAttrValue = (node: any, attrName: string): string | null => {
-			if (!node.attrs) return null;
+			if (!node?.attrs || !Array.isArray(node.attrs)) return null;
 			const attr = node.attrs.find((a: any) => a.name === attrName);
 			return attr ? attr.value : null;
 		};
 
+		const hasClass = (node: any, className: string): boolean => {
+			const classAttr = getAttrValue(node, "class");
+			if (!classAttr) return false;
+			return classAttr.split(/\s+/).includes(className);
+		};
+
 		const findElementsByTag = (node: any, tagName: string): any[] => {
 			const results: any[] = [];
-			const traverse = (n: any) => {
-				if (n.nodeName === tagName) results.push(n);
-				if (n.childNodes && Array.isArray(n.childNodes)) {
-					for (const child of n.childNodes) traverse(child);
+
+			const walk = (curr: any) => {
+				if (!curr) return;
+
+				if (curr.nodeName === tagName) {
+					results.push(curr);
+				}
+
+				if (curr.childNodes && Array.isArray(curr.childNodes)) {
+					for (const child of curr.childNodes) {
+						walk(child);
+					}
 				}
 			};
-			traverse(node);
+
+			walk(node);
 			return results;
 		};
 
-		const hasClass = (node: any, className: string): boolean => {
-			if (!node.attrs) return false;
-			const classAttr = node.attrs.find((a: any) => a.name === "class");
-			if (!classAttr) return false;
-			return classAttr.value.includes(className);
+		const normalizeZipPath = (href: string): string => {
+			return href.replace(/^\.\//, "").replace(/^\/+/, "");
 		};
 
 		let zip: JSZip;
@@ -418,7 +548,8 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			return;
 		}
 
-		if (!zip.files["index.htm"]) {
+		const indexFile = zip.files["index.htm"];
+		if (!indexFile) {
 			rec.status = "failed";
 			rec.message = "Missing index.htm file";
 			await save();
@@ -427,7 +558,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 		let indexContent: string;
 		try {
-			indexContent = await zip.files["index.htm"].async("string");
+			indexContent = await indexFile.async("string");
 		} catch {
 			rec.status = "failed";
 			rec.message = "index.htm could not be parsed";
@@ -435,18 +566,9 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			return;
 		}
 
-		let document: any;
+		let indexDoc: any;
 		try {
-			document = parse5.parse(indexContent);
-
-			if (!document || !document.childNodes || !Array.isArray(document.childNodes)) {
-				throw new Error("Invalid document structure");
-			}
-
-			const htmlElement = document.childNodes.find((node: any) => node.nodeName === "html");
-			if (!htmlElement) {
-				throw new Error("Missing html element");
-			}
+			indexDoc = parse5.parse(indexContent);
 		} catch {
 			rec.status = "failed";
 			rec.message = "index.htm could not be parsed";
@@ -454,55 +576,14 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			return;
 		}
 
-		const tables = findElementsByTag(document, "table");
-		const buildingTable = tables.find((t) => hasClass(t, "views-table"));
-
-		if (!buildingTable) {
-			rec.status = "failed";
-			rec.message = "No building table found in index.htm";
-			await save();
-			return;
-		}
-
-		type Building = {
+		type ParsedBuilding = {
 			shortname: string;
 			fullname: string;
 			address: string;
-			link: string;
+			href: string;
 		};
 
-		const buildings: Building[] = [];
-		const tbody = findElementsByTag(buildingTable, "tbody")[0];
-
-		if (tbody) {
-			const rows = findElementsByTag(tbody, "tr");
-
-			for (const row of rows) {
-				const cells = findElementsByTag(row, "td");
-
-				const titleCell = cells.find((c) => hasClass(c, "views-field-title"));
-				const codeCell = cells.find((c) => hasClass(c, "views-field-field-building-code"));
-				const addressCell = cells.find((c) => hasClass(c, "views-field-field-building-address"));
-
-				if (!titleCell || !codeCell || !addressCell) continue;
-
-				const titleLink = findElementsByTag(titleCell, "a")[0];
-				if (!titleLink) continue;
-
-				const fullname = getTextContent(titleLink);
-				const link = getAttrValue(titleLink, "href");
-				const shortname = getTextContent(codeCell);
-				const address = getTextContent(addressCell);
-
-				if (fullname && shortname && address && link) {
-					buildings.push({ shortname, fullname, address, link });
-				}
-			}
-		}
-
-		rec.stats.buildings_total = buildings.length;
-
-		type Room = {
+		type ParsedRoom = {
 			number: string;
 			seats: number;
 			furniture: string;
@@ -510,135 +591,232 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			href: string;
 		};
 
-		type BuildingWithRooms = Building & {
-			rooms: Room[];
-		};
+		const tables = findElementsByTag(indexDoc, "table");
 
-		const buildingsWithRooms: BuildingWithRooms[] = [];
+		let buildingRows: any[] = [];
+		for (const table of tables) {
+			const rows = findElementsByTag(table, "tr");
+			const matchingRows = rows.filter((row) => {
+				const cells = findElementsByTag(row, "td");
+				return (
+					cells.some((c) => hasClass(c, "views-field-title")) &&
+					cells.some((c) => hasClass(c, "views-field-field-building-code")) &&
+					cells.some((c) => hasClass(c, "views-field-field-building-address"))
+				);
+			});
 
-		for (const building of buildings) {
-			const rooms: Room[] = [];
+			if (matchingRows.length > 0) {
+				buildingRows = matchingRows;
+				break;
+			}
+		}
 
-			const linkedFile = building.link;
-			if (linkedFile && zip.files[linkedFile]) {
-				try {
-					const roomContent = await zip.files[linkedFile].async("string");
-					const roomDoc = parse5.parse(roomContent);
-					const roomTables = findElementsByTag(roomDoc, "table");
-					const roomTable = roomTables.find((t) => hasClass(t, "views-table"));
+		if (buildingRows.length === 0) {
+			rec.status = "failed";
+			rec.message = "No building table found in index.htm";
+			await save();
+			return;
+		}
 
-					if (roomTable) {
-						const roomTbody = findElementsByTag(roomTable, "tbody")[0];
-						if (roomTbody) {
-							const roomRows = findElementsByTag(roomTbody, "tr");
+		const parsedBuildings: ParsedBuilding[] = [];
 
-							for (const roomRow of roomRows) {
-								const cells = findElementsByTag(roomRow, "td");
+		for (const row of buildingRows) {
+			const cells = findElementsByTag(row, "td");
 
-								const numberCell = cells.find((c) => hasClass(c, "views-field-field-room-number"));
-								const seatsCell = cells.find((c) => hasClass(c, "views-field-field-room-capacity"));
-								const furnitureCell = cells.find((c) => hasClass(c, "views-field-field-room-furniture"));
-								const typeCell = cells.find((c) => hasClass(c, "views-field-field-room-type"));
-								const hrefCell = cells.find((c) => hasClass(c, "views-field-nothing"));
+			const titleCell = cells.find((c) => hasClass(c, "views-field-title"));
+			const codeCell = cells.find((c) => hasClass(c, "views-field-field-building-code"));
+			const addressCell = cells.find((c) => hasClass(c, "views-field-field-building-address"));
 
-								if (!numberCell || !seatsCell || !furnitureCell || !typeCell || !hrefCell) continue;
+			if (!titleCell || !codeCell || !addressCell) {
+				rec.stats.buildings_skipped += 1;
+				continue;
+			}
 
-								const numberLink = findElementsByTag(numberCell, "a")[0];
-								if (!numberLink) continue;
+			const titleLink = findElementsByTag(titleCell, "a")[0];
+			if (!titleLink) {
+				rec.stats.buildings_skipped += 1;
+				continue;
+			}
 
-								const number = getTextContent(numberLink);
-								const seatsStr = getTextContent(seatsCell);
-								const seats = parseInt(seatsStr, 10);
-								const furniture = getTextContent(furnitureCell);
-								const type = getTextContent(typeCell);
+			const fullname = getTextContent(titleLink);
+			const shortname = getTextContent(codeCell);
+			const address = getTextContent(addressCell);
+			const href = getAttrValue(titleLink, "href");
 
-								const hrefLink = findElementsByTag(hrefCell, "a")[0];
-								const href = hrefLink ? getAttrValue(hrefLink, "href") : "";
+			if (!fullname || !shortname || !address || !href) {
+				rec.stats.buildings_skipped += 1;
+				continue;
+			}
 
-								if (number && !isNaN(seats) && furniture && type && href) {
-									rooms.push({ number, seats, furniture, type, href });
-								}
-							}
-						}
-					}
-				} catch {
-					// skip bad room file
+			parsedBuildings.push({
+				shortname,
+				fullname,
+				address,
+				href: normalizeZipPath(href),
+			});
+		}
+
+		rec.stats.buildings_total = parsedBuildings.length;
+		rec.stats.buildings_seen = new Set(parsedBuildings.map((b) => b.shortname)).size;
+
+		for (const building of parsedBuildings) {
+			const geo = await geolocateAddress(building.address);
+			if (!geo) {
+				rec.stats.buildings_skipped += 1;
+				continue;
+			}
+
+			const buildingFile = zip.files[building.href];
+			if (!buildingFile) {
+				rec.stats.buildings_skipped += 1;
+				continue;
+			}
+
+			let roomContent: string;
+			try {
+				roomContent = await buildingFile.async("string");
+			} catch {
+				rec.stats.buildings_skipped += 1;
+				continue;
+			}
+
+			let roomDoc: any;
+			try {
+				roomDoc = parse5.parse(roomContent);
+			} catch {
+				rec.stats.buildings_skipped += 1;
+				continue;
+			}
+
+			const roomTables = findElementsByTag(roomDoc, "table");
+
+			let roomRows: any[] = [];
+			for (const table of roomTables) {
+				const rows = findElementsByTag(table, "tr");
+				const matchingRows = rows.filter((row) => {
+					const cells = findElementsByTag(row, "td");
+					return (
+						cells.some((c) => hasClass(c, "views-field-field-room-number")) &&
+						cells.some((c) => hasClass(c, "views-field-field-room-capacity")) &&
+						cells.some((c) => hasClass(c, "views-field-field-room-furniture")) &&
+						cells.some((c) => hasClass(c, "views-field-field-room-type"))
+					);
+				});
+
+				if (matchingRows.length > 0) {
+					roomRows = matchingRows;
+					break;
 				}
 			}
 
-			buildingsWithRooms.push({
-				...building,
-				rooms,
-			});
+			rec.stats.rooms_total += roomRows.length;
 
-			rec.stats.buildings_processed += 1;
-		}
+			const parsedRooms: ParsedRoom[] = [];
 
-		for (const buildingData of buildingsWithRooms) {
-			const buildingId = buildingData.shortname;
-			const buildingPath = `${datadir}/${buildingId}.building.json`;
+			for (const row of roomRows) {
+				const cells = findElementsByTag(row, "td");
 
-			let existing: any = null;
-			try {
-				existing = JSON.parse(await fs.readFile(buildingPath, "utf-8"));
-			} catch {
-				existing = null;
+				const numberCell = cells.find((c) => hasClass(c, "views-field-field-room-number"));
+				const seatsCell = cells.find((c) => hasClass(c, "views-field-field-room-capacity"));
+				const furnitureCell = cells.find((c) => hasClass(c, "views-field-field-room-furniture"));
+				const typeCell = cells.find((c) => hasClass(c, "views-field-field-room-type"));
+				const hrefCell =
+					cells.find((c) => hasClass(c, "views-field-nothing")) ??
+					cells.find((c) => hasClass(c, "views-field-field-room-href"));
+
+				if (!numberCell || !seatsCell || !furnitureCell || !typeCell || !hrefCell) {
+					rec.stats.rooms_skipped += 1;
+					continue;
+				}
+
+				const numberLink = findElementsByTag(numberCell, "a")[0];
+				const hrefLink = findElementsByTag(hrefCell, "a")[0];
+
+				if (!numberLink || !hrefLink) {
+					rec.stats.rooms_skipped += 1;
+					continue;
+				}
+
+				const number = getTextContent(numberLink);
+				const seatsRaw = getTextContent(seatsCell);
+				const seats = Number(seatsRaw);
+				const furniture = getTextContent(furnitureCell);
+				const type = getTextContent(typeCell);
+				const href = getAttrValue(hrefLink, "href");
+
+				if (!number || !Number.isFinite(seats) || !furniture || !type || !href) {
+					rec.stats.rooms_skipped += 1;
+					continue;
+				}
+
+				parsedRooms.push({
+					number,
+					seats,
+					furniture,
+					type,
+					href,
+				});
 			}
 
-			const nextBuilding = {
-				id: buildingId,
-				name: buildingData.fullname,
-				address: buildingData.address,
+			rec.stats.rooms_seen += parsedRooms.length;
+
+			const nextBuilding: BuildingRecord = {
+				id: building.shortname,
+				name: building.fullname,
+				address: building.address,
+				lat: geo.lat,
+				lon: geo.lon,
 				links: {
-					self: `/api/v2/buildings/${buildingId}`,
-					rooms: `/api/v2/buildings/${buildingId}/rooms`,
+					self: `/api/v2/buildings/${building.shortname}`,
+					rooms: `/api/v2/buildings/${building.shortname}/rooms`,
 				},
 			};
 
-			if (!existing) {
-				await fs.writeFile(buildingPath, JSON.stringify(nextBuilding, null, 2), "utf-8");
+			const existingBuilding = await readJsonIfExists<BuildingRecord>(buildingPath(building.shortname));
+
+			if (!existingBuilding) {
+				await fs.writeFile(buildingPath(building.shortname), JSON.stringify(nextBuilding, null, 2), "utf-8");
 				rec.stats.buildings_added += 1;
 			} else {
-				const changed = existing.name !== nextBuilding.name || existing.address !== nextBuilding.address;
+				const changed =
+					existingBuilding.name !== nextBuilding.name ||
+					existingBuilding.address !== nextBuilding.address ||
+					existingBuilding.lat !== nextBuilding.lat ||
+					existingBuilding.lon !== nextBuilding.lon;
 
 				if (changed) {
-					await fs.writeFile(buildingPath, JSON.stringify(nextBuilding, null, 2), "utf-8");
+					await fs.writeFile(buildingPath(building.shortname), JSON.stringify(nextBuilding, null, 2), "utf-8");
 					rec.stats.buildings_modified += 1;
 				}
 			}
 
-			rec.stats.rooms_total += buildingData.rooms.length;
+			rec.stats.buildings_processed += 1;
 
-			for (const room of buildingData.rooms) {
-				const roomId = `${buildingId}_${room.number}`;
-				const roomPath = `${datadir}/${buildingId}.${roomId}.room.json`;
+			for (const room of parsedRooms) {
+				const roomID = `${building.shortname}_${room.number}`;
 
-				let existingRoom: any = null;
-				try {
-					existingRoom = JSON.parse(await fs.readFile(roomPath, "utf-8"));
-				} catch {
-					existingRoom = null;
-				}
-
-				const nextRoom = {
-					id: roomId,
-					building: buildingId,
+				const nextRoom: RoomRecord = {
+					id: roomID,
+					building: building.shortname,
 					number: room.number,
 					seats: room.seats,
 					type: room.type,
 					furniture: room.furniture,
 					href: room.href,
 					links: {
-						self: `/api/v2/buildings/${buildingId}/rooms/${roomId}`,
-						building: `/api/v2/buildings/${buildingId}`,
+						self: `/api/v2/buildings/${building.shortname}/rooms/${roomID}`,
+						building: `/api/v2/buildings/${building.shortname}`,
 					},
 				};
 
+				const existingRoom = await readJsonIfExists<RoomRecord>(roomPath(building.shortname, roomID));
+
 				if (!existingRoom) {
-					await fs.writeFile(roomPath, JSON.stringify(nextRoom, null, 2), "utf-8");
+					await fs.writeFile(roomPath(building.shortname, roomID), JSON.stringify(nextRoom, null, 2), "utf-8");
 					rec.stats.rooms_added += 1;
 				} else {
 					const changed =
+						existingRoom.building !== nextRoom.building ||
 						existingRoom.number !== nextRoom.number ||
 						existingRoom.seats !== nextRoom.seats ||
 						existingRoom.type !== nextRoom.type ||
@@ -646,7 +824,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 						existingRoom.href !== nextRoom.href;
 
 					if (changed) {
-						await fs.writeFile(roomPath, JSON.stringify(nextRoom, null, 2), "utf-8");
+						await fs.writeFile(roomPath(building.shortname, roomID), JSON.stringify(nextRoom, null, 2), "utf-8");
 						rec.stats.rooms_modified += 1;
 					}
 				}
@@ -655,13 +833,623 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			}
 		}
 
-		rec.stats.rooms_seen = buildingsWithRooms.reduce((sum, b) => sum + b.rooms.length, 0);
-		const seenBuildingIds = new Set(buildings.map((b) => b.shortname));
-		rec.stats.buildings_seen = seenBuildingIds.size;
-
 		rec.status = "completed";
 		rec.message = "Dataset processing complete";
 		await save();
+	}
+
+	type QueryKind = "course_offerings" | "facilities";
+
+	type SearchRow = Record<string, string | number>;
+
+	type SearchFilterNode =
+		| { AND: SearchFilterNode[] }
+		| { OR: SearchFilterNode[] }
+		| { NOT: SearchFilterNode }
+		| { LT: Record<string, number> }
+		| { GT: Record<string, number> }
+		| { EQ: Record<string, number> }
+		| { IS: Record<string, string> };
+
+	type ApplyRule = {
+		applyKey: string;
+		token: "MAX" | "MIN" | "AVG" | "SUM" | "COUNT";
+		field: string;
+	};
+
+	type TransformationPlan = {
+		group: string[];
+		apply: ApplyRule[];
+	};
+
+	type OrderPlan = {
+		dir: "UP" | "DOWN";
+		keys: string[];
+	};
+
+	function getKindFields(kind: QueryKind): {
+		mFields: Set<string>;
+		sFields: Set<string>;
+		allFields: Set<string>;
+	} {
+		if (kind === "course_offerings") {
+			const mFields = new Set(["avg", "pass", "fail", "audit", "year"]);
+			const sFields = new Set(["title", "dept", "code", "instructor"]);
+			return { mFields, sFields, allFields: new Set([...mFields, ...sFields]) };
+		}
+
+		const mFields = new Set(["lat", "lon", "seats"]);
+		const sFields = new Set(["name", "building", "address", "number", "type", "furniture", "href"]);
+		return { mFields, sFields, allFields: new Set([...mFields, ...sFields]) };
+	}
+
+	function isPlainObject(x: unknown): x is Record<string, any> {
+		return typeof x === "object" && x !== null && !Array.isArray(x);
+	}
+
+	function hasExactlyOneKey(obj: Record<string, any>): boolean {
+		return Object.keys(obj).length === 1;
+	}
+
+	function validateIsPattern(s: string): boolean {
+		const starPositions = [...s].map((ch, i) => (ch === "*" ? i : -1)).filter((i) => i !== -1);
+		if (starPositions.length === 0) return true;
+
+		const last = s.length - 1;
+		for (const p of starPositions) {
+			if (p !== 0 && p !== last) return false;
+		}
+
+		if (starPositions.length > 2) return false;
+		if (starPositions.length === 2 && !(starPositions[0] === 0 && starPositions[1] === last)) return false;
+		return true;
+	}
+
+	function matchIS(value: string, pattern: string): boolean {
+		const startsStar = pattern.startsWith("*");
+		const endsStar = pattern.endsWith("*");
+		const core = pattern.replace(/^\*/, "").replace(/\*$/, "");
+
+		if (!startsStar && !endsStar) return value === core;
+		if (startsStar && !endsStar) return value.endsWith(core);
+		if (!startsStar && endsStar) return value.startsWith(core);
+		return value.includes(core);
+	}
+
+	function compareValues(a: string | number, b: string | number): number {
+		if (a < b) return -1;
+		if (a > b) return 1;
+		return 0;
+	}
+
+	function validateFilterObjectForKind(f: any, kind: QueryKind): SearchFilterNode | null | { errorMessage: string } {
+		const { mFields, sFields } = getKindFields(kind);
+
+		if (f === undefined || f === null) return null;
+
+		if (!isPlainObject(f)) return { errorMessage: "WHERE must be an object with at most one FILTER" };
+		if (Object.keys(f).length > 1) return { errorMessage: "WHERE must be an object with at most one FILTER" };
+		if (Object.keys(f).length === 0) return null;
+
+		const op = Object.keys(f)[0];
+		const val = f[op];
+
+		if (op === "AND" || op === "OR") {
+			if (!Array.isArray(val) || val.length === 0) {
+				return {
+					errorMessage:
+						op === "AND"
+							? "AND must be a non-empty array of FILTER objects"
+							: "OR must be a non-empty array of FILTER objects",
+				};
+			}
+
+			for (const item of val) {
+				if (!isPlainObject(item) || !hasExactlyOneKey(item)) {
+					return {
+						errorMessage:
+							op === "AND"
+								? "AND must be a non-empty array of FILTER objects"
+								: "OR must be a non-empty array of FILTER objects",
+					};
+				}
+				const nested = validateFilterObjectForKind(item, kind);
+				if (nested && "errorMessage" in (nested as any)) return nested as any;
+			}
+
+			return f as SearchFilterNode;
+		}
+
+		if (op === "NOT") {
+			if (!isPlainObject(val) || !hasExactlyOneKey(val)) {
+				return { errorMessage: "NOT must be a FILTER object" };
+			}
+			const nested = validateFilterObjectForKind(val, kind);
+			if (nested && "errorMessage" in (nested as any)) return nested as any;
+			return f as SearchFilterNode;
+		}
+
+		if (op === "LT" || op === "GT" || op === "EQ") {
+			if (!isPlainObject(val) || !hasExactlyOneKey(val)) {
+				return { errorMessage: `${op} must be an object with one mfield of type number` };
+			}
+
+			const key = Object.keys(val)[0];
+			const num = val[key];
+
+			if (!mFields.has(key) || typeof num !== "number" || !Number.isFinite(num)) {
+				return { errorMessage: `${op} must be an object with one mfield of type number` };
+			}
+
+			return f as SearchFilterNode;
+		}
+
+		if (op === "IS") {
+			if (!isPlainObject(val) || !hasExactlyOneKey(val)) {
+				return { errorMessage: "IS must be an object with one sfield of type string" };
+			}
+
+			const key = Object.keys(val)[0];
+			const str = val[key];
+
+			if (!sFields.has(key) || typeof str !== "string") {
+				return { errorMessage: "IS must be an object with one sfield of type string" };
+			}
+
+			if (!validateIsPattern(str)) {
+				return { errorMessage: "IS asterisks can only be first or last character" };
+			}
+
+			return f as SearchFilterNode;
+		}
+
+		return { errorMessage: "WHERE must be an object with at most one FILTER" };
+	}
+
+	function evalFilterForRow(record: SearchRow, f: SearchFilterNode | null): boolean {
+		if (!f) return true;
+
+		const op = Object.keys(f)[0] as keyof SearchFilterNode;
+		const val: any = (f as any)[op];
+
+		if (op === "AND") return (val as any[]).every((child) => evalFilterForRow(record, child));
+		if (op === "OR") return (val as any[]).some((child) => evalFilterForRow(record, child));
+		if (op === "NOT") return !evalFilterForRow(record, val as any);
+
+		if (op === "LT" || op === "GT" || op === "EQ") {
+			const k = Object.keys(val)[0];
+			const n = val[k];
+			const v = record[k];
+
+			if (typeof v !== "number") return false;
+			if (op === "LT") return v < n;
+			if (op === "GT") return v > n;
+			return v === n;
+		}
+
+		const k = Object.keys(val)[0];
+		const s = val[k];
+		const v = record[k];
+
+		if (typeof v !== "string") return false;
+		return matchIS(v, s);
+	}
+
+	function validateTransformations(
+		kind: QueryKind,
+		transformationsRaw: any,
+		columnsRaw: string[]
+	): TransformationPlan | null | { errorMessage: string } {
+		const { allFields, mFields } = getKindFields(kind);
+
+		if (transformationsRaw === undefined) {
+			for (const c of columnsRaw) {
+				if (!allFields.has(c)) {
+					return { errorMessage: "Unknown key in COLUMNS" };
+				}
+			}
+			return null;
+		}
+
+		if (!isPlainObject(transformationsRaw)) {
+			return { errorMessage: "TRANSFORMATIONS must be an object with GROUP and APPLY" };
+		}
+
+		const groupRaw = transformationsRaw.GROUP;
+		const applyRaw = transformationsRaw.APPLY;
+
+		if (!Array.isArray(groupRaw) || groupRaw.length === 0 || groupRaw.some((g) => typeof g !== "string")) {
+			return { errorMessage: "GROUP must be a non-empty array of keys" };
+		}
+
+		for (const g of groupRaw) {
+			if (!allFields.has(g)) {
+				return { errorMessage: "GROUP contains an unknown key" };
+			}
+		}
+
+		if (!Array.isArray(applyRaw)) {
+			return { errorMessage: "APPLY must be an array" };
+		}
+
+		const applyKeySet = new Set<string>();
+		const applyRules: ApplyRule[] = [];
+
+		for (const item of applyRaw) {
+			if (!isPlainObject(item) || !hasExactlyOneKey(item)) {
+				return { errorMessage: "Each APPLY rule must have exactly one APPLY key" };
+			}
+
+			const applyKey = Object.keys(item)[0];
+			if (applyKeySet.has(applyKey)) {
+				return { errorMessage: "APPLY keys must be unique" };
+			}
+			applyKeySet.add(applyKey);
+
+			const body = item[applyKey];
+			if (!isPlainObject(body) || !hasExactlyOneKey(body)) {
+				return { errorMessage: "Each APPLY rule must contain exactly one token" };
+			}
+
+			const token = Object.keys(body)[0] as ApplyRule["token"];
+			const field = body[token];
+
+			if (!["MAX", "MIN", "AVG", "SUM", "COUNT"].includes(token)) {
+				return { errorMessage: "Unknown APPLY token" };
+			}
+
+			if (typeof field !== "string" || !allFields.has(field)) {
+				return { errorMessage: "APPLY token must reference a valid key" };
+			}
+
+			if (token !== "COUNT" && !mFields.has(field)) {
+				return { errorMessage: `${token} must use an mfield` };
+			}
+
+			applyRules.push({ applyKey, token, field });
+		}
+
+		const allowedColumns = new Set<string>([...groupRaw, ...applyRules.map((r) => r.applyKey)]);
+
+		for (const c of columnsRaw) {
+			if (!allowedColumns.has(c)) {
+				return { errorMessage: "COLUMNS must contain only GROUP keys or APPLY keys" };
+			}
+		}
+
+		for (const g of groupRaw) {
+			if (!columnsRaw.includes(g)) {
+				return { errorMessage: "All GROUP keys must appear in COLUMNS" };
+			}
+		}
+
+		return {
+			group: groupRaw,
+			apply: applyRules,
+		};
+	}
+
+	function validateOrder(orderRaw: any, columnsRaw: string[]): OrderPlan | null | { errorMessage: string } {
+		if (orderRaw === undefined) return null;
+
+		if (typeof orderRaw === "string") {
+			if (!columnsRaw.includes(orderRaw)) {
+				return { errorMessage: "ORDER must be a key in COLUMNS" };
+			}
+			return { dir: "UP", keys: [orderRaw] };
+		}
+
+		if (!isPlainObject(orderRaw)) {
+			return { errorMessage: "ORDER must be a key in COLUMNS or an object with dir and keys" };
+		}
+
+		const dir = orderRaw.dir;
+		const keys = orderRaw.keys;
+
+		if ((dir !== "UP" && dir !== "DOWN") || !Array.isArray(keys) || keys.length === 0) {
+			return { errorMessage: "ORDER must contain dir and a non-empty keys array" };
+		}
+
+		if (keys.some((k) => typeof k !== "string" || !columnsRaw.includes(k))) {
+			return { errorMessage: "Each ORDER key must be in COLUMNS" };
+		}
+
+		return { dir, keys };
+	}
+
+	function applyTransformations(rows: SearchRow[], plan: TransformationPlan | null): SearchRow[] {
+		if (!plan) return rows;
+
+		const groups = new Map<string, SearchRow[]>();
+
+		for (const row of rows) {
+			const groupKey = JSON.stringify(plan.group.map((g) => row[g]));
+			const bucket = groups.get(groupKey);
+			if (bucket) {
+				bucket.push(row);
+			} else {
+				groups.set(groupKey, [row]);
+			}
+		}
+
+		const out: SearchRow[] = [];
+
+		for (const bucket of groups.values()) {
+			const first = bucket[0];
+			const next: SearchRow = {};
+
+			for (const g of plan.group) {
+				next[g] = first[g];
+			}
+
+			for (const rule of plan.apply) {
+				const values = bucket.map((row) => row[rule.field]);
+
+				if (rule.token === "COUNT") {
+					const uniq = new Set(values.map((v) => `${typeof v}:${String(v)}`));
+					next[rule.applyKey] = uniq.size;
+					continue;
+				}
+
+				const nums = values as number[];
+
+				if (rule.token === "MAX") {
+					next[rule.applyKey] = Math.max(...nums);
+					continue;
+				}
+
+				if (rule.token === "MIN") {
+					next[rule.applyKey] = Math.min(...nums);
+					continue;
+				}
+
+				if (rule.token === "SUM") {
+					let total = new Decimal(0);
+					for (const n of nums) {
+						total = total.add(new Decimal(n));
+					}
+					next[rule.applyKey] = Number(total.toNumber().toFixed(2));
+					continue;
+				}
+
+				let total = new Decimal(0);
+				for (const n of nums) {
+					total = total.add(new Decimal(n));
+				}
+				const avg = total.toNumber() / nums.length;
+				next[rule.applyKey] = Number(avg.toFixed(2));
+			}
+
+			out.push(next);
+		}
+
+		return out;
+	}
+
+	function sortRows(rows: SearchRow[], orderPlan: OrderPlan | null): SearchRow[] {
+		if (!orderPlan) return rows;
+
+		const direction = orderPlan.dir === "DOWN" ? -1 : 1;
+
+		return rows.slice().sort((a, b) => {
+			for (const key of orderPlan.keys) {
+				const cmp = compareValues(a[key], b[key]);
+				if (cmp !== 0) return cmp * direction;
+			}
+			return 0;
+		});
+	}
+
+	function projectRows(rows: SearchRow[], columnsRaw: string[]): SearchRow[] {
+		return rows.map((row) => {
+			const out: SearchRow = {};
+			for (const c of columnsRaw) {
+				out[c] = row[c];
+			}
+			return out;
+		});
+	}
+
+	async function loadCourseSearchRows(): Promise<SearchRow[]> {
+		const files = await fs.readdir(datadir);
+		const sectionFiles = files.filter((f) => isSectionFile(f));
+
+		const courseCache = new Map<string, any>();
+		const rows: SearchRow[] = [];
+
+		const loadCourse = async (courseId: string) => {
+			if (courseCache.has(courseId)) return courseCache.get(courseId);
+
+			try {
+				const raw = await fs.readFile(`${datadir}/${courseId}.json`, "utf-8");
+				const course = JSON.parse(raw);
+				courseCache.set(courseId, course);
+				return course;
+			} catch {
+				courseCache.set(courseId, null);
+				return null;
+			}
+		};
+
+		for (const sectionFile of sectionFiles) {
+			const [courseId] = sectionFile.split(".");
+			const course = await loadCourse(courseId);
+			if (!course) continue;
+
+			let section: any;
+			try {
+				const raw = await fs.readFile(`${datadir}/${sectionFile}`, "utf-8");
+				section = JSON.parse(raw);
+			} catch {
+				continue;
+			}
+
+			if (
+				typeof course.title !== "string" ||
+				typeof course.dept !== "string" ||
+				typeof course.code !== "string" ||
+				typeof section.instructor !== "string" ||
+				typeof section.year !== "number" ||
+				typeof section.avg !== "number" ||
+				typeof section.pass !== "number" ||
+				typeof section.fail !== "number" ||
+				typeof section.audit !== "number"
+			) {
+				continue;
+			}
+
+			rows.push({
+				title: course.title,
+				dept: course.dept,
+				code: course.code,
+				instructor: section.instructor,
+				year: section.year,
+				avg: section.avg,
+				pass: section.pass,
+				fail: section.fail,
+				audit: section.audit,
+			});
+		}
+
+		return rows;
+	}
+
+	async function loadFacilitySearchRows(): Promise<SearchRow[]> {
+		const files = await fs.readdir(datadir);
+		const roomFiles = files.filter((f) => isRoomFile(f));
+
+		const buildingCache = new Map<string, BuildingRecord | null>();
+		const rows: SearchRow[] = [];
+
+		const loadBuilding = async (buildingID: string): Promise<BuildingRecord | null> => {
+			if (buildingCache.has(buildingID)) return buildingCache.get(buildingID) ?? null;
+
+			const building = await readJsonIfExists<BuildingRecord>(buildingPath(buildingID));
+			buildingCache.set(buildingID, building);
+			return building;
+		};
+
+		for (const roomFile of roomFiles) {
+			let room: RoomRecord | null = null;
+			try {
+				const raw = await fs.readFile(`${datadir}/${roomFile}`, "utf-8");
+				room = JSON.parse(raw) as RoomRecord;
+			} catch {
+				room = null;
+			}
+
+			if (
+				!room ||
+				typeof room.building !== "string" ||
+				typeof room.number !== "string" ||
+				typeof room.seats !== "number" ||
+				typeof room.type !== "string" ||
+				typeof room.furniture !== "string" ||
+				typeof room.href !== "string"
+			) {
+				continue;
+			}
+
+			const building = await loadBuilding(room.building);
+			if (
+				!building ||
+				typeof building.name !== "string" ||
+				typeof building.address !== "string" ||
+				typeof building.lat !== "number" ||
+				typeof building.lon !== "number"
+			) {
+				continue;
+			}
+
+			rows.push({
+				lat: building.lat,
+				lon: building.lon,
+				seats: room.seats,
+				name: building.name,
+				building: room.building,
+				address: building.address,
+				number: room.number,
+				type: room.type,
+				furniture: room.furniture,
+				href: room.href,
+			});
+		}
+
+		return rows;
+	}
+
+	async function executeV2Search(kind: QueryKind, query: any): Promise<SearchRow[]> {
+		const RESULT_LIMIT = 5000;
+
+		if (!isPlainObject(query)) {
+			throw new Error("Missing WHERE");
+		}
+
+		const where = query.WHERE;
+		const options = query.OPTIONS;
+		const transformationsRaw = query.TRANSFORMATIONS;
+
+		if (where === undefined) {
+			throw new Error("Missing WHERE");
+		}
+		if (options === undefined) {
+			throw new Error("Missing OPTIONS");
+		}
+
+		if (!isPlainObject(where) || Object.keys(where).length > 1) {
+			throw new Error("WHERE must be an object with at most one FILTER");
+		}
+
+		if (!isPlainObject(options)) {
+			throw new Error("OPTIONS must be an object with COLUMNS and optional ORDER");
+		}
+
+		const columnsRaw = options.COLUMNS;
+		const orderRaw = options.ORDER;
+
+		if (columnsRaw === undefined) {
+			throw new Error("Missing COLUMNS");
+		}
+		if (!Array.isArray(columnsRaw) || columnsRaw.length === 0 || columnsRaw.some((c) => typeof c !== "string")) {
+			throw new Error("Missing COLUMNS");
+		}
+
+		const filterValidated = validateFilterObjectForKind(where, kind);
+		if (filterValidated && "errorMessage" in (filterValidated as any)) {
+			throw new Error((filterValidated as any).errorMessage);
+		}
+
+		const transformationPlan = validateTransformations(kind, transformationsRaw, columnsRaw);
+		if (transformationPlan && "errorMessage" in (transformationPlan as any)) {
+			throw new Error((transformationPlan as any).errorMessage);
+		}
+
+		const orderPlan = validateOrder(orderRaw, columnsRaw);
+		if (orderPlan && "errorMessage" in (orderPlan as any)) {
+			throw new Error((orderPlan as any).errorMessage);
+		}
+
+		const allRows = kind === "course_offerings" ? await loadCourseSearchRows() : await loadFacilitySearchRows();
+
+		const filteredRows = allRows.filter((row) =>
+			evalFilterForRow(row, filterValidated === null ? null : (filterValidated as SearchFilterNode))
+		);
+
+		const transformedRows = applyTransformations(
+			filteredRows,
+			transformationPlan === null ? null : (transformationPlan as TransformationPlan)
+		);
+
+		if (transformedRows.length > RESULT_LIMIT) {
+			const err: any = new Error("Query would return more than 5000 results");
+			err.status = 413;
+			err.limit = RESULT_LIMIT;
+			throw err;
+		}
+
+		const sortedRows = sortRows(transformedRows, orderPlan === null ? null : (orderPlan as OrderPlan));
+
+		return projectRows(sortedRows, columnsRaw);
 	}
 
 	app.post("/api/v1/datasets", upload.single("archive"), async (req, res) => {
@@ -949,7 +1737,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		};
 
 		const files = await fs.readdir(datadir);
-		const sectionFiles = files.filter((f) => f.endsWith(".json") && f.split(".").length === 3);
+		const sectionFiles = files.filter((f) => isSectionFile(f));
 
 		const courseCache = new Map<string, any>();
 
@@ -1078,13 +1866,52 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		res.status(200).json(projected);
 	});
 
+	app.post("/api/v2/search", async (req, res) => {
+		const fields: Record<string, string> = {};
+
+		const kind = req.body?.kind;
+		const query = req.body?.query;
+
+		if (kind === undefined) fields.kind = "required but missing";
+		else if (kind !== "course_offerings" && kind !== "facilities") {
+			fields.kind = "expected to be course_offerings or facilities";
+		}
+
+		if (query === undefined) fields.query = "required but missing";
+		else if (query === null || typeof query !== "object" || Array.isArray(query)) {
+			fields.query = "expected an object";
+		}
+
+		if (Object.keys(fields).length > 0) {
+			res.status(422).json({ error: "Validation failed", fields });
+			return;
+		}
+
+		try {
+			const results = await executeV2Search(kind as QueryKind, query);
+			res.status(200).json(results);
+		} catch (err: any) {
+			if (err?.status === 413) {
+				res.status(413).json({
+					error: "Too many results",
+					message: err.message,
+					limit: err.limit ?? 5000,
+				});
+				return;
+			}
+
+			res.status(400).json({
+				error: "Invalid query",
+				message: err?.message ?? String(err),
+			});
+		}
+	});
+
 	app.get("/api/v1/courses", async (req, res) => {
 		const params: Record<string, string> = {};
 
 		const files = await fs.readdir(datadir);
-		const courseFiles = files
-			.filter((f) => f.endsWith(".json") && f.split(".").length === 2 && f !== "datasets.json")
-			.sort();
+		const courseFiles = files.filter((f) => isCourseFile(f)).sort();
 
 		const limitRaw = req.query.limit;
 		const offsetRaw = req.query.offset;
@@ -1199,9 +2026,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		const course = JSON.parse(raw);
 
 		const files = await fs.readdir(datadir);
-		const sectionFiles = files.filter(
-			(f) => f.startsWith(`${courseID}.`) && f.endsWith(".json") && f.split(".").length === 3
-		);
+		const sectionFiles = files.filter((f) => isSectionFile(f, courseID));
 
 		const sectionCount = sectionFiles.length;
 
@@ -1228,9 +2053,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		const params: Record<string, string> = {};
 
 		const files = await fs.readdir(datadir);
-		const sectionFiles = files
-			.filter((f) => f.startsWith(`${courseID}.`) && f.endsWith(".json") && f.split(".").length === 3)
-			.sort();
+		const sectionFiles = files.filter((f) => isSectionFile(f, courseID)).sort();
 
 		const limitRaw = req.query.limit;
 		const offsetRaw = req.query.offset;
@@ -1407,10 +2230,10 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			return;
 		}
 
-		const buildingPath = `${datadir}/${buildingID}.json`;
-		const existed = await fileExists(buildingPath);
+		const path = buildingPath(buildingID);
+		const existed = await fileExists(path);
 
-		const buildingBody = {
+		const buildingBody: BuildingRecord = {
 			id: buildingID,
 			name,
 			address,
@@ -1422,7 +2245,8 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			},
 		};
 
-		await fs.writeFile(buildingPath, JSON.stringify(buildingBody, null, 2), "utf-8");
+		await fs.writeFile(path, JSON.stringify(buildingBody, null, 2), "utf-8");
+
 		if (existed) {
 			res.sendStatus(204);
 		} else {
@@ -1434,9 +2258,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		const params: Record<string, string> = {};
 
 		const files = await fs.readdir(datadir);
-		const buildingFiles = files
-			.filter((f) => f.endsWith(".json") && f.split(".").length === 2 && f !== "datasets.json")
-			.sort();
+		const buildingFiles = files.filter((f) => isBuildingFile(f)).sort();
 
 		const limitRaw = req.query.limit;
 		const offsetRaw = req.query.offset;
@@ -1460,34 +2282,32 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			return;
 		}
 
-		const buildings: any[] = [];
+		const buildings: BuildingRecord[] = [];
 		for (const file of buildingFiles) {
 			const content = await fs.readFile(`${datadir}/${file}`, "utf-8");
 			buildings.push(JSON.parse(content));
 		}
 
 		buildings.sort((a, b) => String(a.id).localeCompare(String(b.id)));
-		const total = buildings.length;
-		const items = buildings.slice(offsetNum, offsetNum + limitNum);
 
 		res.status(200).json({
-			total,
+			total: buildings.length,
 			limit: limitNum,
 			offset: offsetNum,
-			items,
+			items: buildings.slice(offsetNum, offsetNum + limitNum),
 		});
 	});
 
 	app.get("/api/v2/buildings/:building", async (req, res) => {
 		const buildingID = req.params.building;
 
-		const buildingPath = `${datadir}/${buildingID}.json`;
-		if (!(await fileExists(buildingPath))) {
+		const path = buildingPath(buildingID);
+		if (!(await fileExists(path))) {
 			notFound(res, "building", buildingID);
 			return;
 		}
 
-		const content = await fs.readFile(buildingPath, "utf-8");
+		const content = await fs.readFile(path, "utf-8");
 		const building = JSON.parse(content);
 		res.status(200).json(building);
 	});
@@ -1495,16 +2315,20 @@ export async function createApp(config: AppConfig): Promise<Application> {
 	app.delete("/api/v2/buildings/:building", async (req, res) => {
 		const buildingID = req.params.building;
 
-		const buildingPath = `${datadir}/${buildingID}.json`;
-		if (!(await fileExists(buildingPath))) {
+		const path = buildingPath(buildingID);
+		if (!(await fileExists(path))) {
 			notFound(res, "building", buildingID);
 			return;
 		}
 
-		const raw = await fs.readFile(buildingPath, "utf-8");
+		const raw = await fs.readFile(path, "utf-8");
 		const building = JSON.parse(raw);
 
-		await fs.unlink(buildingPath);
+		const files = await fs.readdir(datadir);
+		const roomFiles = files.filter((f) => isRoomFile(f, buildingID));
+
+		await Promise.all(roomFiles.map((f) => fs.unlink(`${datadir}/${f}`)));
+		await fs.unlink(path);
 
 		res.status(200).json({
 			id: building.id,
@@ -1512,6 +2336,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			address: building.address,
 			lat: building.lat,
 			lon: building.lon,
+			rooms: roomFiles.length,
 		});
 	});
 
@@ -1519,17 +2344,17 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		const buildingID = req.params.building;
 		const roomID = req.params.room;
 
-		const buildingPath = `${datadir}/${buildingID}.json`;
-		if (!(await fileExists(buildingPath))) {
+		if (!(await fileExists(buildingPath(buildingID)))) {
 			notFound(res, "building", buildingID);
 			return;
 		}
 
 		const fields: Record<string, string> = {};
 		const { building, number, type, furniture, href, seats } = req.body ?? {};
+
 		if (building === undefined) fields.building = "required but missing";
 		else if (typeof building !== "string") fields.building = "expected a string";
-		else if (building != buildingID) fields.building = "must match parent building in path";
+		else if (building !== buildingID) fields.building = "must match parent building in path";
 
 		if (number === undefined) fields.number = "required but missing";
 		else if (typeof number !== "string") fields.number = "expected a string";
@@ -1551,10 +2376,10 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			return;
 		}
 
-		const roomPath = `${datadir}/${buildingID}.${roomID}.json`;
-		const existed = await fileExists(roomPath);
+		const path = roomPath(buildingID, roomID);
+		const existed = await fileExists(path);
 
-		const roomBody = {
+		const roomBody: RoomRecord = {
 			id: roomID,
 			building,
 			number,
@@ -1568,7 +2393,8 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			},
 		};
 
-		await fs.writeFile(roomPath, JSON.stringify(roomBody, null, 2), "utf-8");
+		await fs.writeFile(path, JSON.stringify(roomBody, null, 2), "utf-8");
+
 		if (existed) {
 			res.sendStatus(204);
 		} else {
@@ -1579,8 +2405,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 	app.get("/api/v2/buildings/:building/rooms", async (req, res) => {
 		const buildingID = req.params.building;
 
-		const buildingPath = `${datadir}/${buildingID}.json`;
-		if (!(await fileExists(buildingPath))) {
+		if (!(await fileExists(buildingPath(buildingID)))) {
 			notFound(res, "building", buildingID);
 			return;
 		}
@@ -1588,9 +2413,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		const params: Record<string, string> = {};
 
 		const files = await fs.readdir(datadir);
-		const roomFiles = files
-			.filter((f) => f.startsWith(`${buildingID}.`) && f.endsWith(".json") && f.split(".").length === 3)
-			.sort();
+		const roomFiles = files.filter((f) => isRoomFile(f, buildingID)).sort();
 
 		const limitRaw = req.query.limit;
 		const offsetRaw = req.query.offset;
@@ -1614,21 +2437,19 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			return;
 		}
 
-		const rooms: any[] = [];
+		const rooms: RoomRecord[] = [];
 		for (const file of roomFiles) {
 			const content = await fs.readFile(`${datadir}/${file}`, "utf-8");
 			rooms.push(JSON.parse(content));
 		}
 
 		rooms.sort((a, b) => String(a.id).localeCompare(String(b.id)));
-		const total = rooms.length;
-		const items = rooms.slice(offsetNum, offsetNum + limitNum);
 
 		res.status(200).json({
-			total,
+			total: rooms.length,
 			limit: limitNum,
 			offset: offsetNum,
-			items,
+			items: rooms.slice(offsetNum, offsetNum + limitNum),
 		});
 	});
 
@@ -1636,18 +2457,18 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		const buildingID = req.params.building;
 		const roomID = req.params.room;
 
-		const buildingPath = `${datadir}/${buildingID}.json`;
-		const roomPath = `${datadir}/${buildingID}.${roomID}.json`;
-		if (!(await fileExists(buildingPath))) {
+		if (!(await fileExists(buildingPath(buildingID)))) {
 			notFound(res, "building", buildingID);
 			return;
 		}
-		if (!(await fileExists(roomPath))) {
+
+		const path = roomPath(buildingID, roomID);
+		if (!(await fileExists(path))) {
 			notFound(res, "room", roomID);
 			return;
 		}
 
-		const content = await fs.readFile(roomPath, "utf-8");
+		const content = await fs.readFile(path, "utf-8");
 		const room = JSON.parse(content);
 		res.status(200).json(room);
 	});
@@ -1656,21 +2477,21 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		const buildingID = req.params.building;
 		const roomID = req.params.room;
 
-		if (!(await fileExists(`${datadir}/${buildingID}.json`))) {
+		if (!(await fileExists(buildingPath(buildingID)))) {
 			notFound(res, "building", buildingID);
 			return;
 		}
 
-		const roomPath = `${datadir}/${buildingID}.${roomID}.json`;
-		if (!(await fileExists(roomPath))) {
+		const path = roomPath(buildingID, roomID);
+		if (!(await fileExists(path))) {
 			notFound(res, "room", roomID);
 			return;
 		}
 
-		const raw = await fs.readFile(roomPath, "utf-8");
+		const raw = await fs.readFile(path, "utf-8");
 		const room = JSON.parse(raw);
 
-		await fs.unlink(roomPath);
+		await fs.unlink(path);
 
 		res.status(200).json({
 			id: room.id,

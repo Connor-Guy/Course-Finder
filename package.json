@@ -52,7 +52,7 @@
 		"cover": "nyc --reporter text --reporter html yarn run test",
 		"build": "tsc && yarn prettier:check",
 		"build:lint": "tsc && yarn prettier:check && yarn lint:check",
-		"test": "mocha --require ts-node/register --timeout 10000 --extension .spec.ts --recursive test",
+		"test": "mocha --require ts-node/register --timeout 10000 --extension ts --recursive test",
 		"lint:check": "eslint src test --ext .ts",
 		"lint:fix": "eslint src test --ext .ts --fix",
 		"prettier:check": "prettier --check \"src/**/*.ts\" \"test/**/*.ts\"",
