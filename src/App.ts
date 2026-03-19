@@ -724,15 +724,13 @@ export async function createApp(config: AppConfig): Promise<Application> {
 					cells.find((c) => hasClass(c, "views-field-nothing")) ??
 					cells.find((c) => hasClass(c, "views-field-field-room-href"));
 
-				if (!numberCell || !seatsCell || !furnitureCell || !typeCell || !hrefCell) {
+				if (!numberCell || !seatsCell || !furnitureCell || !typeCell) {
 					rec.stats.rooms_skipped += 1;
 					continue;
 				}
 
 				const numberLink = findElementsByTag(numberCell, "a")[0];
-				const hrefLink = findElementsByTag(hrefCell, "a")[0];
-
-				if (!numberLink || !hrefLink) {
+				if (!numberLink) {
 					rec.stats.rooms_skipped += 1;
 					continue;
 				}
@@ -742,9 +740,14 @@ export async function createApp(config: AppConfig): Promise<Application> {
 				const seats = Number(seatsRaw);
 				const furniture = getTextContent(furnitureCell);
 				const type = getTextContent(typeCell);
+
+				const hrefLink =
+					(hrefCell ? findElementsByTag(hrefCell, "a")[0] : null) ??
+					numberLink;
+
 				const href = getAttrValue(hrefLink, "href");
 
-				if (!number || !Number.isFinite(seats) || !furniture || !type || !href) {
+				if (!number || !Number.isFinite(seats) || !furniture || !href) {
 					rec.stats.rooms_skipped += 1;
 					continue;
 				}
