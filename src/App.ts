@@ -1524,7 +1524,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			id,
 			status: "processing",
 			kind,
-			message: "Processing in progress",
+			message: "Dataset accepted for processing",
 		});
 
 		const buffer = archiveBuffer as Buffer;
