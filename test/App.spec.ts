@@ -94,17 +94,31 @@ describe("REST API v1", function () {
 	}
 
 	async function waitForDatasetCompletion(id: string, version: "v1" | "v2" = "v2"): Promise<any> {
-		for (let i = 0; i < 40; i++) {
-			const res = await request(app).get(`/api/${version}/datasets/${id}`);
-			if (res.status !== 200) {
-				throw new Error(`Unexpected GET dataset status ${res.status}`);
+		const deadline = Date.now() + 10000;
+		let res: any;
+
+		while (Date.now() < deadline) {
+			res = await request(app).get(`/api/${version}/datasets/${id}`);
+
+			if (res.status === NOT_FOUND) {
+				await new Promise((resolve) => setTimeout(resolve, 50));
+				continue;
 			}
-			if (res.body.status === "completed" || res.body.status === "failed") {
-				return res.body;
+
+			expect(res).to.have.property("status", OK);
+
+			if (res.body.status === "processing") {
+				await new Promise((resolve) => setTimeout(resolve, 50));
+				continue;
 			}
-			await new Promise((resolve) => setTimeout(resolve, 25));
+
+			return res.body;
 		}
-		throw new Error("Dataset did not finish processing in time");
+
+		if (res) {
+			throw new Error(`waitForDatasetCompletion timed out. Last status=${res.status}, body=${JSON.stringify(res.body)}`);
+		}
+		throw new Error("waitForDatasetCompletion timed out before any response was received");
 	}
 
 	async function seedOneCourseAndSection(courseId = "CPSC210", sectionId = "s1") {
@@ -2690,6 +2704,123 @@ describe("REST API v1", function () {
 			error: "Too many results",
 			message: "Query would return more than 5000 results",
 			limit: 5000,
+		});
+	});
+
+	it("POST /api/v2/datasets accepts a facilities dataset and eventually completes", async function () {
+		this.timeout(15000);
+
+		const zip = await makeZip([
+			{
+				path: "index.htm",
+				data: `
+				<html>
+					<body>
+						<table>
+							<tr>
+								<td class="views-field views-field-title">
+									<a href="./campus/discover/buildings-and-classrooms/IKB.htm">Irving K. Barber Learning Centre</a>
+								</td>
+								<td class="views-field views-field-field-building-code">IKB</td>
+								<td class="views-field views-field-field-building-address">1961 East Mall V6T 1Z1</td>
+							</tr>
+						</table>
+					</body>
+				</html>
+				`,
+			},
+			{
+				path: "campus/discover/buildings-and-classrooms/IKB.htm",
+				data: `
+				<html>
+					<body>
+						<table>
+							<tr>
+								<td class="views-field views-field-field-room-number">
+									<a href="http://students.ubc.ca/campus/discover/buildings-and-classrooms/room/IKB-101">101</a>
+								</td>
+								<td class="views-field views-field-field-room-capacity">40</td>
+								<td class="views-field views-field-field-room-furniture">Fixed Tables/Movable Chairs</td>
+								<td class="views-field views-field-field-room-type">Lecture Hall</td>
+								<td class="views-field views-field-nothing">
+									<a href="http://students.ubc.ca/campus/discover/buildings-and-classrooms/room/IKB-101">More info</a>
+								</td>
+							</tr>
+						</table>
+					</body>
+				</html>
+				`,
+			},
+		]);
+
+		const postRes = await request(app)
+			.post("/api/v2/datasets")
+			.field("kind", "facilities")
+			.attach("archive", zip, "facilities.zip");
+
+		expect(postRes).to.have.property("status", ACCEPTED);
+		expect(postRes.body).to.include({
+			status: "processing",
+			kind: "facilities",
+		});
+		expect(postRes.body.id).to.be.a("string");
+
+		const dataset = await waitForDatasetCompletion(postRes.body.id, "v2");
+		expect(dataset.status).to.equal("completed");
+		expect(dataset.kind).to.equal("facilities");
+		expect(dataset.message).to.equal("Dataset processing complete");
+		expect(dataset.stats.buildings_total).to.equal(1);
+		expect(dataset.stats.buildings_processed).to.equal(1);
+		expect(dataset.stats.rooms_processed).to.equal(1);
+
+		const buildingRes = await request(app).get("/api/v2/buildings/IKB");
+		expect(buildingRes).to.have.property("status", OK);
+		expect(buildingRes.body.id).to.equal("IKB");
+
+		const roomsRes = await request(app).get("/api/v2/buildings/IKB/rooms");
+		expect(roomsRes).to.have.property("status", OK);
+		expect(roomsRes.body.total).to.equal(1);
+		expect(roomsRes.body.items[0]).to.include({
+			id: "IKB_101",
+			building: "IKB",
+			number: "101",
+			seats: 40,
+			type: "Lecture Hall",
+			furniture: "Fixed Tables/Movable Chairs",
+		});
+	});
+	it("POST /api/v2/datasets with campus.zip should produce expected facilities stats", async function () {
+		this.timeout(30000);
+
+		const zip = await fs.readFile("./test/resources/campus.zip");
+
+		const postRes = await request(app)
+			.post("/api/v2/datasets")
+			.field("kind", "facilities")
+			.attach("archive", zip, "campus.zip");
+
+		expect(postRes).to.have.property("status", ACCEPTED);
+		expect(postRes.body).to.have.property("id").that.is.a("string");
+
+		const dataset = await waitForDatasetCompletion(postRes.body.id, "v2");
+
+		expect(dataset.status).to.equal("completed");
+		expect(dataset.kind).to.equal("facilities");
+		expect(dataset.message).to.equal("Dataset processing complete");
+
+		expect(dataset.stats).to.deep.equal({
+			buildings_total: 74,
+			buildings_processed: 74,
+			buildings_skipped: 0,
+			buildings_seen: 74,
+			buildings_added: 74,
+			buildings_modified: 0,
+			rooms_total: 364,
+			rooms_processed: 364,
+			rooms_skipped: 0,
+			rooms_seen: 364,
+			rooms_added: 364,
+			rooms_modified: 0,
 		});
 	});
 });
