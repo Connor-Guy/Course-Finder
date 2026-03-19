@@ -62,6 +62,51 @@ describe("REST API v1", function () {
 		throw new Error("pollDataset timed out before any response was received");
 	}
 
+	async function makeValidCourseZip(): Promise<Buffer> {
+		const zip = new JSZip();
+
+		zip.file(
+			"courses/test.json",
+			JSON.stringify({
+				result: [
+					{
+						id: "12345",
+						Course: "310",
+						Title: "Software Engineering",
+						Professor: "Gregor",
+						Subject: "CPSC",
+						Section: "001",
+						Year: "2024",
+						Avg: 85,
+						Pass: 100,
+						Fail: 2,
+						Audit: 1,
+					},
+				],
+			})
+		);
+
+		return zip.generateAsync({ type: "nodebuffer" });
+	}
+
+	async function makeInvalidZipBuffer(): Promise<Buffer> {
+		return Buffer.from("this is not a zip file", "utf8");
+	}
+
+	async function waitForDatasetCompletion(id: string, version: "v1" | "v2" = "v2"): Promise<any> {
+		for (let i = 0; i < 40; i++) {
+			const res = await request(app).get(`/api/${version}/datasets/${id}`);
+			if (res.status !== 200) {
+				throw new Error(`Unexpected GET dataset status ${res.status}`);
+			}
+			if (res.body.status === "completed" || res.body.status === "failed") {
+				return res.body;
+			}
+			await new Promise((resolve) => setTimeout(resolve, 25));
+		}
+		throw new Error("Dataset did not finish processing in time");
+	}
+
 	async function seedOneCourseAndSection(courseId = "CPSC210", sectionId = "s1") {
 		await fs.writeFile(
 			`${datadir}/${courseId}.json`,
@@ -1677,6 +1722,974 @@ describe("REST API v1", function () {
 		expect(res.body).to.deep.equal({
 			error: "Invalid query",
 			message: "Each ORDER key must be in COLUMNS",
+		});
+	});
+
+	it("GET /api/v2/datasets returns empty list initially", async () => {
+		const res = await request(app).get("/api/v2/datasets");
+
+		expect(res).to.have.property("status", OK);
+		expect(res.body).to.have.property("total", 0);
+		expect(res.body).to.have.property("items").that.is.an("array").with.length(0);
+	});
+
+	it("GET /api/v1/datasets returns empty list initially", async () => {
+		const res = await request(app).get("/api/v1/datasets");
+
+		expect(res).to.have.property("status", OK);
+		expect(res.body).to.have.property("total", 0);
+		expect(res.body).to.have.property("items").that.is.an("array").with.length(0);
+	});
+
+	it("POST /api/v2/datasets rejects missing kind", async () => {
+		const zip = await makeValidCourseZip();
+
+		const res = await request(app).post("/api/v2/datasets").attach("archive", zip, "courses.zip");
+
+		expect(res).to.have.property("status", UNPROCESSABLE_ENTITY);
+		expect(res.body).to.deep.equal({
+			error: "Validation failed",
+			fields: {
+				kind: "required but missing",
+			},
+		});
+	});
+
+	it("POST /api/v2/datasets rejects invalid kind", async () => {
+		const zip = await makeValidCourseZip();
+
+		const res = await request(app)
+			.post("/api/v2/datasets")
+			.field("kind", "banana")
+			.attach("archive", zip, "courses.zip");
+
+		expect(res).to.have.property("status", UNPROCESSABLE_ENTITY);
+		expect(res.body).to.deep.equal({
+			error: "Validation failed",
+			fields: {
+				kind: "expected to be course_offerings or facilities",
+			},
+		});
+	});
+
+	it("POST /api/v2/datasets rejects missing archive", async () => {
+		const res = await request(app).post("/api/v2/datasets").field("kind", "course_offerings");
+
+		expect(res).to.have.property("status", UNPROCESSABLE_ENTITY);
+		expect(res.body).to.deep.equal({
+			error: "Validation failed",
+			fields: {
+				archive: "required but missing",
+			},
+		});
+	});
+
+	it("GET /api/v2/datasets/:id returns 404 for unknown dataset", async () => {
+		const res = await request(app).get("/api/v2/datasets/not-a-real-id");
+
+		expect(res).to.have.property("status", NOT_FOUND);
+		expect(res.body).to.deep.equal({
+			error: "Not found",
+			message: "no dataset with id 'not-a-real-id'",
+		});
+	});
+
+	it("POST /api/v2/datasets accepts a valid course dataset and eventually completes", async () => {
+		const zip = await makeValidCourseZip();
+
+		const postRes = await request(app)
+			.post("/api/v2/datasets")
+			.field("kind", "course_offerings")
+			.attach("archive", zip, "courses.zip");
+
+		expect(postRes).to.have.property("status", ACCEPTED);
+		expect(postRes.body).to.have.property("status", "processing");
+		expect(postRes.body).to.have.property("kind", "course_offerings");
+		expect(postRes.body).to.have.property("id").that.is.a("string");
+
+		const dataset = await waitForDatasetCompletion(postRes.body.id, "v2");
+		expect(dataset).to.include({
+			status: "completed",
+			kind: "course_offerings",
+			message: "Dataset processing complete",
+		});
+		expect(dataset.stats).to.include({
+			files_total: 1,
+			files_processed: 1,
+			courses_seen: 1,
+			sections_seen: 1,
+		});
+	});
+
+	it("POST /api/v1/datasets accepts a valid course dataset and can be read back through v1 GET", async () => {
+		const zip = await makeValidCourseZip();
+
+		const postRes = await request(app)
+			.post("/api/v1/datasets")
+			.field("kind", "course_offerings")
+			.attach("archive", zip, "courses.zip");
+
+		expect(postRes).to.have.property("status", ACCEPTED);
+		expect(postRes.body).to.have.property("status", "processing");
+
+		const dataset = await waitForDatasetCompletion(postRes.body.id, "v1");
+		expect(dataset).to.include({
+			status: "completed",
+			kind: "course_offerings",
+		});
+	});
+
+	it("POST /api/v2/datasets with invalid zip eventually fails", async () => {
+		const invalidZip = await makeInvalidZipBuffer();
+
+		const postRes = await request(app)
+			.post("/api/v2/datasets")
+			.field("kind", "course_offerings")
+			.attach("archive", invalidZip, "bad.zip");
+
+		expect(postRes).to.have.property("status", ACCEPTED);
+		expect(postRes.body).to.have.property("status", "processing");
+
+		const dataset = await waitForDatasetCompletion(postRes.body.id, "v2");
+		expect(dataset).to.include({
+			status: "failed",
+			message: "Data is not in a valid zip format",
+		});
+	});
+
+	it("GET /api/v2/datasets lists created datasets", async () => {
+		const zip = await makeValidCourseZip();
+
+		const postRes = await request(app)
+			.post("/api/v2/datasets")
+			.field("kind", "course_offerings")
+			.attach("archive", zip, "courses.zip");
+
+		expect(postRes).to.have.property("status", ACCEPTED);
+
+		await waitForDatasetCompletion(postRes.body.id, "v2");
+
+		const listRes = await request(app).get("/api/v2/datasets");
+		expect(listRes).to.have.property("status", OK);
+		expect(listRes.body.total).to.be.at.least(1);
+		expect(listRes.body.items).to.be.an("array");
+
+		const found = listRes.body.items.find((item: any) => item.id === postRes.body.id);
+		expect(found).to.exist;
+		expect(found.kind).to.equal("course_offerings");
+	});
+
+	it("uploading a valid course dataset creates course and section resources", async () => {
+		const zip = await makeValidCourseZip();
+
+		const postRes = await request(app)
+			.post("/api/v2/datasets")
+			.field("kind", "course_offerings")
+			.attach("archive", zip, "courses.zip");
+
+		await waitForDatasetCompletion(postRes.body.id, "v2");
+
+		const coursesRes = await request(app).get("/api/v1/courses");
+		expect(coursesRes).to.have.property("status", OK);
+		expect(coursesRes.body).to.have.property("total", 1);
+
+		const courseId = coursesRes.body.items[0].id;
+		expect(courseId).to.equal("CPSC310");
+
+		const sectionsRes = await request(app).get(`/api/v1/courses/${courseId}/sections`);
+		expect(sectionsRes).to.have.property("status", OK);
+		expect(sectionsRes.body).to.have.property("total", 1);
+		expect(sectionsRes.body.items[0].avg).to.equal(85);
+	});
+
+	it("POST /api/v2/search should return 422 when query is missing", async () => {
+		const res = await request(app).post("/api/v2/search").send({
+			kind: "course_offerings",
+		});
+
+		expect(res).to.have.property("status", UNPROCESSABLE_ENTITY);
+		expect(res.body).to.deep.equal({
+			error: "Validation failed",
+			fields: {
+				query: "required but missing",
+			},
+		});
+	});
+
+	it("POST /api/v2/search should return 422 when query is not an object", async () => {
+		const res = await request(app).post("/api/v2/search").send({
+			kind: "course_offerings",
+			query: "nope",
+		});
+
+		expect(res).to.have.property("status", UNPROCESSABLE_ENTITY);
+		expect(res.body).to.deep.equal({
+			error: "Validation failed",
+			fields: {
+				query: "expected an object",
+			},
+		});
+	});
+
+	it("POST /api/v2/search should return 400 when WHERE is missing", async () => {
+		const res = await request(app).post("/api/v2/search").send({
+			kind: "course_offerings",
+			query: {
+				OPTIONS: { COLUMNS: ["dept"] },
+			},
+		});
+
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res.body).to.deep.equal({
+			error: "Invalid query",
+			message: "Missing WHERE",
+		});
+	});
+
+	it("POST /api/v2/search should return 400 when OPTIONS is missing", async () => {
+		const res = await request(app).post("/api/v2/search").send({
+			kind: "course_offerings",
+			query: {
+				WHERE: {},
+			},
+		});
+
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res.body).to.deep.equal({
+			error: "Invalid query",
+			message: "Missing OPTIONS",
+		});
+	});
+
+	it("POST /api/v2/search should return 400 when COLUMNS is missing", async () => {
+		const res = await request(app).post("/api/v2/search").send({
+			kind: "course_offerings",
+			query: {
+				WHERE: {},
+				OPTIONS: {},
+			},
+		});
+
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res.body).to.deep.equal({
+			error: "Invalid query",
+			message: "Missing COLUMNS",
+		});
+	});
+
+	it("POST /api/v2/search should return 400 when COLUMNS contains an unknown facilities key", async () => {
+		const res = await request(app).post("/api/v2/search").send({
+			kind: "facilities",
+			query: {
+				WHERE: {},
+				OPTIONS: {
+					COLUMNS: ["building", "avg"],
+				},
+			},
+		});
+
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res.body).to.deep.equal({
+			error: "Invalid query",
+			message: "Unknown key in COLUMNS",
+		});
+	});
+
+	it("POST /api/v2/search should return 400 when ORDER object is malformed", async () => {
+		const res = await request(app).post("/api/v2/search").send({
+			kind: "facilities",
+			query: {
+				WHERE: {},
+				OPTIONS: {
+					COLUMNS: ["building", "seats"],
+					ORDER: { dir: "SIDEWAYS", keys: [] },
+				},
+			},
+		});
+
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res.body).to.deep.equal({
+			error: "Invalid query",
+			message: "ORDER must contain dir and a non-empty keys array",
+		});
+	});
+
+	it("POST /api/v2/search should return 400 when TRANSFORMATIONS is not an object", async () => {
+		const res = await request(app).post("/api/v2/search").send({
+			kind: "course_offerings",
+			query: {
+				WHERE: {},
+				OPTIONS: { COLUMNS: ["dept"] },
+				TRANSFORMATIONS: 123,
+			},
+		});
+
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res.body).to.deep.equal({
+			error: "Invalid query",
+			message: "TRANSFORMATIONS must be an object with GROUP and APPLY",
+		});
+	});
+
+	it("POST /api/v2/search should return 400 when GROUP is empty", async () => {
+		const res = await request(app).post("/api/v2/search").send({
+			kind: "course_offerings",
+			query: {
+				WHERE: {},
+				OPTIONS: { COLUMNS: ["dept"] },
+				TRANSFORMATIONS: {
+					GROUP: [],
+					APPLY: [],
+				},
+			},
+		});
+
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res.body).to.deep.equal({
+			error: "Invalid query",
+			message: "GROUP must be a non-empty array of keys",
+		});
+	});
+
+	it("POST /api/v2/search should return 400 when GROUP contains an unknown key", async () => {
+		const res = await request(app).post("/api/v2/search").send({
+			kind: "facilities",
+			query: {
+				WHERE: {},
+				OPTIONS: { COLUMNS: ["building"] },
+				TRANSFORMATIONS: {
+					GROUP: ["avg"],
+					APPLY: [],
+				},
+			},
+		});
+
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res.body).to.deep.equal({
+			error: "Invalid query",
+			message: "GROUP contains an unknown key",
+		});
+	});
+
+	it("POST /api/v2/search should return 400 when APPLY is not an array", async () => {
+		const res = await request(app).post("/api/v2/search").send({
+			kind: "course_offerings",
+			query: {
+				WHERE: {},
+				OPTIONS: { COLUMNS: ["dept"] },
+				TRANSFORMATIONS: {
+					GROUP: ["dept"],
+					APPLY: 5,
+				},
+			},
+		});
+
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res.body).to.deep.equal({
+			error: "Invalid query",
+			message: "APPLY must be an array",
+		});
+	});
+
+	it("POST /api/v2/search should return 400 when APPLY keys are duplicated", async () => {
+		const res = await request(app).post("/api/v2/search").send({
+			kind: "course_offerings",
+			query: {
+				WHERE: {},
+				OPTIONS: { COLUMNS: ["dept", "x"] },
+				TRANSFORMATIONS: {
+					GROUP: ["dept"],
+					APPLY: [{ x: { MAX: "avg" } }, { x: { MIN: "avg" } }],
+				},
+			},
+		});
+
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res.body).to.deep.equal({
+			error: "Invalid query",
+			message: "APPLY keys must be unique",
+		});
+	});
+
+	it("POST /api/v2/search should return 400 when APPLY token is unknown", async () => {
+		const res = await request(app).post("/api/v2/search").send({
+			kind: "course_offerings",
+			query: {
+				WHERE: {},
+				OPTIONS: { COLUMNS: ["dept", "x"] },
+				TRANSFORMATIONS: {
+					GROUP: ["dept"],
+					APPLY: [{ x: { MEDIAN: "avg" } }],
+				},
+			},
+		});
+
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res.body).to.deep.equal({
+			error: "Invalid query",
+			message: "Unknown APPLY token",
+		});
+	});
+
+	it("POST /api/v2/search should return 400 when APPLY field is invalid", async () => {
+		const res = await request(app).post("/api/v2/search").send({
+			kind: "facilities",
+			query: {
+				WHERE: {},
+				OPTIONS: { COLUMNS: ["building", "x"] },
+				TRANSFORMATIONS: {
+					GROUP: ["building"],
+					APPLY: [{ x: { MAX: "avg" } }],
+				},
+			},
+		});
+
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res.body).to.deep.equal({
+			error: "Invalid query",
+			message: "APPLY token must reference a valid key",
+		});
+	});
+
+	it("POST /api/v2/search should return 400 when COLUMNS contains a key not in GROUP or APPLY", async () => {
+		const res = await request(app).post("/api/v2/search").send({
+			kind: "course_offerings",
+			query: {
+				WHERE: {},
+				OPTIONS: { COLUMNS: ["dept", "avg"] },
+				TRANSFORMATIONS: {
+					GROUP: ["dept"],
+					APPLY: [],
+				},
+			},
+		});
+
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res.body).to.deep.equal({
+			error: "Invalid query",
+			message: "COLUMNS must contain only GROUP keys or APPLY keys",
+		});
+	});
+
+	it("POST /api/v2/search should return 400 when a GROUP key is missing from COLUMNS", async () => {
+		const res = await request(app).post("/api/v2/search").send({
+			kind: "course_offerings",
+			query: {
+				WHERE: {},
+				OPTIONS: { COLUMNS: ["x"] },
+				TRANSFORMATIONS: {
+					GROUP: ["dept"],
+					APPLY: [{ x: { MAX: "avg" } }],
+				},
+			},
+		});
+
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res.body).to.deep.equal({
+			error: "Invalid query",
+			message: "All GROUP keys must appear in COLUMNS",
+		});
+	});
+
+	it("POST /api/v2/search should support SUM and MIN on facilities", async () => {
+		await seedBuilding("IKB", "Irving K. Barber Learning Centre", "1961 East Mall", 49.269, -123.253);
+		await seedRoom("IKB", "IKB_101", "101", 40);
+		await seedRoom("IKB", "IKB_102", "102", 20);
+
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				kind: "facilities",
+				query: {
+					WHERE: {},
+					OPTIONS: {
+						COLUMNS: ["building", "minSeats", "sumSeats"],
+					},
+					TRANSFORMATIONS: {
+						GROUP: ["building"],
+						APPLY: [{ minSeats: { MIN: "seats" } }, { sumSeats: { SUM: "seats" } }],
+					},
+				},
+			});
+
+		expect(res).to.have.property("status", OK);
+		expect(res.body).to.deep.equal([
+			{ building: "IKB", minSeats: 20, sumSeats: 60 },
+		]);
+	});
+
+	it("POST /api/v2/search should support COUNT on a string field", async () => {
+		await seedBuilding("IKB", "Irving K. Barber Learning Centre", "1961 East Mall", 49.269, -123.253);
+		await seedRoom("IKB", "IKB_101", "101", 40, "Lecture Hall");
+		await seedRoom("IKB", "IKB_102", "102", 50, "Lecture Hall");
+		await seedRoom("IKB", "IKB_103", "103", 60, "Lab");
+
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				kind: "facilities",
+				query: {
+					WHERE: {},
+					OPTIONS: {
+						COLUMNS: ["building", "typeCount"],
+					},
+					TRANSFORMATIONS: {
+						GROUP: ["building"],
+						APPLY: [{ typeCount: { COUNT: "type" } }],
+					},
+				},
+			});
+
+		expect(res).to.have.property("status", OK);
+		expect(res.body).to.deep.equal([{ building: "IKB", typeCount: 2 }]);
+	});
+
+	it("DELETE /api/v2/buildings/{building} should delete all child rooms", async () => {
+		await seedBuilding("IKB", "Irving K. Barber Learning Centre", "1961 East Mall", 49.269, -123.253);
+		await seedRoom("IKB", "IKB_101", "101", 40);
+		await seedRoom("IKB", "IKB_102", "102", 20);
+
+		const del = await request(app).delete("/api/v2/buildings/IKB");
+		expect(del).to.have.property("status", OK);
+		expect(del.body.rooms).to.equal(2);
+
+		const room1 = await request(app).get("/api/v2/buildings/IKB/rooms/IKB_101");
+		expect(room1).to.have.property("status", NOT_FOUND);
+		expect(room1.body).to.deep.equal({
+			error: "Not found",
+			message: "no building with id 'IKB'",
+		});
+	});
+
+	it("PUT /api/v2/buildings/{building}/rooms/{room} should return 404 when parent building does not exist", async () => {
+		const res = await request(app).put("/api/v2/buildings/NOPE/rooms/NOPE_1").send({
+			building: "NOPE",
+			number: "1",
+			type: "Lecture Hall",
+			furniture: "Movable Chairs",
+			href: "http://example.com/nope/1",
+			seats: 10,
+		});
+
+		expect(res).to.have.property("status", NOT_FOUND);
+		expect(res.body).to.deep.equal({
+			error: "Not found",
+			message: "no building with id 'NOPE'",
+		});
+	});
+
+	it("PUT /api/v2/buildings/{building}/rooms/{room} should return 422 when building in body mismatches path", async () => {
+		await seedBuilding("IKB", "Irving K. Barber Learning Centre", "1961 East Mall", 49.269, -123.253);
+
+		const res = await request(app).put("/api/v2/buildings/IKB/rooms/IKB_101").send({
+			building: "DMP",
+			number: "101",
+			type: "Lecture Hall",
+			furniture: "Movable Chairs",
+			href: "http://example.com/IKB/101",
+			seats: 10,
+		});
+
+		expect(res).to.have.property("status", UNPROCESSABLE_ENTITY);
+		expect(res.body).to.deep.equal({
+			error: "Validation failed",
+			fields: {
+				building: "must match parent building in path",
+			},
+		});
+	});
+
+	it("GET /api/v2/buildings/{building}/rooms/{room} should return 404 when room does not exist", async () => {
+		await seedBuilding("IKB", "Irving K. Barber Learning Centre", "1961 East Mall", 49.269, -123.253);
+
+		const res = await request(app).get("/api/v2/buildings/IKB/rooms/IKB_999");
+
+		expect(res).to.have.property("status", NOT_FOUND);
+		expect(res.body).to.deep.equal({
+			error: "Not found",
+			message: "no room with id 'IKB_999'",
+		});
+	});
+
+	it("POST /api/v2/datasets should accept a facilities upload and eventually fail on invalid zip", async () => {
+		const invalidZip = await makeInvalidZipBuffer();
+
+		const postRes = await request(app)
+			.post("/api/v2/datasets")
+			.field("kind", "facilities")
+			.attach("archive", invalidZip, "bad.zip");
+
+		expect(postRes).to.have.property("status", ACCEPTED);
+
+		const dataset = await waitForDatasetCompletion(postRes.body.id, "v2");
+		expect(dataset).to.include({
+			status: "failed",
+			kind: "facilities",
+			message: "Data is not in a valid zip format",
+		});
+	});
+
+	it("POST /api/v2/datasets should fail for facilities zip missing index.htm", async () => {
+		const zip = await makeZip([{ path: "foo/bar.htm", data: "<html></html>" }]);
+
+		const postRes = await request(app)
+			.post("/api/v2/datasets")
+			.field("kind", "facilities")
+			.attach("archive", zip, "facilities.zip");
+
+		expect(postRes).to.have.property("status", ACCEPTED);
+
+		const dataset = await waitForDatasetCompletion(postRes.body.id, "v2");
+		expect(dataset).to.include({
+			status: "failed",
+			kind: "facilities",
+			message: "Missing index.htm file",
+		});
+	});
+
+	it("POST /api/v2/datasets should fail for facilities zip with unparsable building table", async () => {
+		const zip = await makeZip([
+			{
+				path: "index.htm",
+				data: "<html><body><table><tr><td>not the expected structure</td></tr></table></body></html>",
+			},
+		]);
+
+		const postRes = await request(app)
+			.post("/api/v2/datasets")
+			.field("kind", "facilities")
+			.attach("archive", zip, "facilities.zip");
+
+		expect(postRes).to.have.property("status", ACCEPTED);
+
+		const dataset = await waitForDatasetCompletion(postRes.body.id, "v2");
+		expect(dataset).to.include({
+			status: "failed",
+			kind: "facilities",
+			message: "No building table found in index.htm",
+		});
+	});
+
+	it("PUT /api/v2/buildings/{building} should return 422 when lat/lon have wrong types", async function () {
+		const res = await request(app).put("/api/v2/buildings/IKB").send({
+			name: "Irving K. Barber Learning Centre",
+			address: "1961 East Mall, Vancouver, BC V6T 1Z1",
+			lat: "49.269",
+			lon: false,
+		});
+
+		expect(res).to.have.property("status", UNPROCESSABLE_ENTITY);
+		expect(res.body).to.deep.equal({
+			error: "Validation failed",
+			fields: {
+				lat: "expected a number",
+				lon: "expected a number",
+			},
+		});
+	});
+
+	it("GET /api/v2/buildings should list persisted buildings", async function () {
+		await seedBuilding("IKB", "Irving K. Barber Learning Centre", "1961 East Mall", 49.269, -123.253);
+		await seedBuilding("DMP", "Hugh Dempster Pavilion", "6245 Agronomy Road", 49.26125, -123.24807);
+
+		const res = await request(app).get("/api/v2/buildings");
+
+		expect(res).to.have.property("status", OK);
+		expect(res.body.total).to.equal(2);
+		expect(res.body.items).to.deep.equal([
+			{
+				id: "DMP",
+				name: "Hugh Dempster Pavilion",
+				address: "6245 Agronomy Road",
+				lat: 49.26125,
+				lon: -123.24807,
+				links: {
+					self: "/api/v2/buildings/DMP",
+					rooms: "/api/v2/buildings/DMP/rooms",
+				},
+			},
+			{
+				id: "IKB",
+				name: "Irving K. Barber Learning Centre",
+				address: "1961 East Mall",
+				lat: 49.269,
+				lon: -123.253,
+				links: {
+					self: "/api/v2/buildings/IKB",
+					rooms: "/api/v2/buildings/IKB/rooms",
+				},
+			},
+		]);
+	});
+
+	it("PUT /api/v2/buildings/{building}/rooms/{room} should return 204 on update success", async function () {
+		await seedBuilding("IKB", "Irving K. Barber Learning Centre", "1961 East Mall", 49.269, -123.253);
+
+		const created = await request(app).put("/api/v2/buildings/IKB/rooms/IKB_101").send({
+			building: "IKB",
+			number: "101",
+			type: "Lecture Hall",
+			furniture: "Fixed Tables/Movable Chairs",
+			href: "http://example.com/IKB/101",
+			seats: 40,
+		});
+		expect(created).to.have.property("status", CREATED);
+
+		const updated = await request(app).put("/api/v2/buildings/IKB/rooms/IKB_101").send({
+			building: "IKB",
+			number: "101",
+			type: "Small Group",
+			furniture: "Movable Chairs",
+			href: "http://example.com/IKB/101-new",
+			seats: 55,
+		});
+		expect(updated).to.have.property("status", NO_CONTENT);
+
+		const getRes = await request(app).get("/api/v2/buildings/IKB/rooms/IKB_101");
+		expect(getRes).to.have.property("status", OK);
+		expect(getRes.body).to.deep.equal({
+			id: "IKB_101",
+			building: "IKB",
+			number: "101",
+			type: "Small Group",
+			furniture: "Movable Chairs",
+			href: "http://example.com/IKB/101-new",
+			seats: 55,
+			links: {
+				self: "/api/v2/buildings/IKB/rooms/IKB_101",
+				building: "/api/v2/buildings/IKB",
+			},
+		});
+	});
+
+	it("PUT /api/v2/buildings/{building}/rooms/{room} should return 422 for multiple missing room fields", async function () {
+		await seedBuilding("IKB", "Irving K. Barber Learning Centre", "1961 East Mall", 49.269, -123.253);
+
+		const res = await request(app).put("/api/v2/buildings/IKB/rooms/IKB_101").send({});
+
+		expect(res).to.have.property("status", UNPROCESSABLE_ENTITY);
+		expect(res.body).to.deep.equal({
+			error: "Validation failed",
+			fields: {
+				building: "required but missing",
+				number: "required but missing",
+				type: "required but missing",
+				furniture: "required but missing",
+				href: "required but missing",
+				seats: "required but missing",
+			},
+		});
+	});
+
+	it("PUT /api/v2/buildings/{building}/rooms/{room} should return 422 for wrong room field types", async function () {
+		await seedBuilding("IKB", "Irving K. Barber Learning Centre", "1961 East Mall", 49.269, -123.253);
+
+		const res = await request(app).put("/api/v2/buildings/IKB/rooms/IKB_101").send({
+			building: 123,
+			number: 101,
+			type: 999,
+			furniture: true,
+			href: 777,
+			seats: -1,
+		});
+
+		expect(res).to.have.property("status", UNPROCESSABLE_ENTITY);
+		expect(res.body).to.deep.equal({
+			error: "Validation failed",
+			fields: {
+				building: "expected a string",
+				number: "expected a string",
+				type: "expected a string",
+				furniture: "expected a string",
+				href: "expected a string",
+				seats: "expected a number >= 0",
+			},
+		});
+	});
+
+	it("GET /api/v2/buildings/{building}/rooms should list persisted rooms", async function () {
+		await seedBuilding("IKB", "Irving K. Barber Learning Centre", "1961 East Mall", 49.269, -123.253);
+		await seedRoom("IKB", "IKB_101", "101", 40, "Lecture Hall", "Fixed Tables/Movable Chairs", "http://example.com/IKB/101");
+		await seedRoom("IKB", "IKB_102", "102", 20, "Lab", "Movable Chairs", "http://example.com/IKB/102");
+
+		const res = await request(app).get("/api/v2/buildings/IKB/rooms");
+
+		expect(res).to.have.property("status", OK);
+		expect(res.body.total).to.equal(2);
+		expect(res.body.items).to.deep.equal([
+			{
+				id: "IKB_101",
+				building: "IKB",
+				number: "101",
+				seats: 40,
+				type: "Lecture Hall",
+				furniture: "Fixed Tables/Movable Chairs",
+				href: "http://example.com/IKB/101",
+				links: {
+					self: "/api/v2/buildings/IKB/rooms/IKB_101",
+					building: "/api/v2/buildings/IKB",
+				},
+			},
+			{
+				id: "IKB_102",
+				building: "IKB",
+				number: "102",
+				seats: 20,
+				type: "Lab",
+				furniture: "Movable Chairs",
+				href: "http://example.com/IKB/102",
+				links: {
+					self: "/api/v2/buildings/IKB/rooms/IKB_102",
+					building: "/api/v2/buildings/IKB",
+				},
+			},
+		]);
+	});
+
+	it("DELETE /api/v2/buildings/{building}/rooms/{room} should return 404 when building does not exist", async function () {
+		const res = await request(app).delete("/api/v2/buildings/NOPE/rooms/NOPE_1");
+
+		expect(res).to.have.property("status", NOT_FOUND);
+		expect(res.body).to.deep.equal({
+			error: "Not found",
+			message: "no building with id 'NOPE'",
+		});
+	});
+
+	it("POST /api/v2/search should return 400 when OR is empty", async () => {
+		const res = await request(app).post("/api/v2/search").send({
+			kind: "facilities",
+			query: {
+				WHERE: { OR: [] },
+				OPTIONS: { COLUMNS: ["building"] },
+			},
+		});
+
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res.body).to.deep.equal({
+			error: "Invalid query",
+			message: "OR must be a non-empty array of FILTER objects",
+		});
+	});
+
+	it("POST /api/v2/search should return 400 when NOT is not a filter object", async () => {
+		const res = await request(app).post("/api/v2/search").send({
+			kind: "facilities",
+			query: {
+				WHERE: { NOT: 7 },
+				OPTIONS: { COLUMNS: ["building"] },
+			},
+		});
+
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res.body).to.deep.equal({
+			error: "Invalid query",
+			message: "NOT must be a FILTER object",
+		});
+	});
+
+	it("POST /api/v2/search should return 400 when IS uses invalid asterisk placement", async () => {
+		const res = await request(app).post("/api/v2/search").send({
+			kind: "facilities",
+			query: {
+				WHERE: { IS: { building: "I*KB" } },
+				OPTIONS: { COLUMNS: ["building"] },
+			},
+		});
+
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res.body).to.deep.equal({
+			error: "Invalid query",
+			message: "IS asterisks can only be first or last character",
+		});
+	});
+
+	it("POST /api/v2/search should support ORDER as a single string key", async () => {
+		await seedCourse("cpsc210", "Software Construction", "CPSC", "210");
+		await seedSection("cpsc210", "s1", "holmes", 2024, 85);
+		await seedSection("cpsc210", "s2", "wolfman", 2024, 70);
+
+		const res = await request(app).post("/api/v2/search").send({
+			kind: "course_offerings",
+			query: {
+				WHERE: {},
+				OPTIONS: {
+					COLUMNS: ["avg"],
+					ORDER: "avg",
+				},
+			},
+		});
+
+		expect(res).to.have.property("status", OK);
+		expect(res.body).to.deep.equal([{ avg: 70 }, { avg: 85 }]);
+	});
+
+	it("POST /api/v2/search should support WHERE with AND/NOT on facilities", async () => {
+		await seedBuilding("IKB", "Irving K. Barber Learning Centre", "1961 East Mall", 49.269, -123.253);
+		await seedRoom("IKB", "IKB_101", "101", 40, "Lecture Hall");
+		await seedRoom("IKB", "IKB_102", "102", 20, "Lab");
+
+		const res = await request(app).post("/api/v2/search").send({
+			kind: "facilities",
+			query: {
+				WHERE: {
+					AND: [{ GT: { seats: 10 } }, { NOT: { IS: { type: "Lab" } } }],
+				},
+				OPTIONS: {
+					COLUMNS: ["number", "type", "seats"],
+				},
+			},
+		});
+
+		expect(res).to.have.property("status", OK);
+		expect(res.body).to.deep.equal([
+			{ number: "101", type: "Lecture Hall", seats: 40 },
+		]);
+	});
+
+	it("POST /api/v2/search should return 413 when transformed results exceed 5000", async function () {
+		this.timeout(20000);
+
+		await seedCourse("cpsc210", "Software Construction", "CPSC", "210");
+
+		const writes: Array<Promise<any>> = [];
+		for (let i = 0; i < 5001; i++) {
+			writes.push(
+				fs.writeFile(
+					`${datadir}/cpsc210.s${i}.json`,
+					JSON.stringify({
+						id: `s${i}`,
+						instructor: `inst${i}`,
+						year: 2024,
+						avg: i,
+						pass: 1,
+						fail: 0,
+						audit: 0,
+						links: {
+							self: `/api/v1/courses/cpsc210/sections/s${i}`,
+							course: "/api/v1/courses/cpsc210",
+						},
+					})
+				)
+			);
+		}
+		await Promise.all(writes);
+
+		const res = await request(app).post("/api/v2/search").send({
+			kind: "course_offerings",
+			query: {
+				WHERE: {},
+				OPTIONS: {
+					COLUMNS: ["instructor"],
+				},
+			},
+		});
+
+		expect(res).to.have.property("status", 413);
+		expect(res.body).to.deep.equal({
+			error: "Too many results",
+			message: "Query would return more than 5000 results",
+			limit: 5000,
 		});
 	});
 });
