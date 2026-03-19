@@ -1452,18 +1452,23 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		return projectRows(sortedRows, columnsRaw);
 	}
 
-	app.post("/api/v1/datasets", upload.single("archive"), async (req, res) => {
+	async function handlePostDataset(req: express.Request, res: express.Response): Promise<void> {
 		const fields: Record<string, string> = {};
 
 		const kindRaw = req.body?.kind;
-		const archiveBuffer = req.file?.buffer as Buffer;
+		const archiveBuffer = req.file?.buffer as Buffer | undefined;
 
-		if (kindRaw === undefined) fields.kind = "required but missing";
-		else if (kindRaw !== "course_offerings" && kindRaw !== "facilities")
+		if (kindRaw === undefined) {
+			fields.kind = "required but missing";
+		} else if (kindRaw !== "course_offerings" && kindRaw !== "facilities") {
 			fields.kind = "expected to be course_offerings or facilities";
+		}
 
-		if (!req.file) fields.archive = "required but missing";
-		else if (!req.file.buffer || req.file.size === 0) fields.archive = "expected non-empty file";
+		if (!req.file) {
+			fields.archive = "required but missing";
+		} else if (!req.file.buffer || req.file.size === 0) {
+			fields.archive = "expected non-empty file";
+		}
 
 		if (Object.keys(fields).length > 0) {
 			res.status(422).json({ error: "Validation failed", fields });
@@ -1519,20 +1524,24 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			message: "Processing in progress",
 		});
 
+		const buffer = archiveBuffer as Buffer;
 		if (kind === "course_offerings") {
-			void processCourseOfferringsZip(id, archiveBuffer);
+			void processCourseOfferringsZip(id, buffer);
 		} else {
-			void processFacilitiesZip(id, archiveBuffer);
+			void processFacilitiesZip(id, buffer);
 		}
-	});
+	}
 
-	app.get("/api/v1/datasets/:id", async (req, res) => {
+	async function handleGetDataset(req: express.Request, res: express.Response): Promise<void> {
 		const id = req.params.id;
 		const all = await readDatasets();
 		const rec = all[id];
 
 		if (!rec) {
-			res.status(404).json({ error: "Not found", message: `no dataset with id '${id}'` });
+			res.status(404).json({
+				error: "Not found",
+				message: `no dataset with id '${id}'`,
+			});
 			return;
 		}
 
@@ -1543,7 +1552,25 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			stats: rec.stats,
 			message: rec.message,
 		});
-	});
+	}
+
+	async function handleListDatasets(_req: express.Request, res: express.Response): Promise<void> {
+		const all = await readDatasets();
+		const items = Object.values(all);
+
+		res.status(200).json({
+			total: items.length,
+			items,
+		});
+	}
+
+	app.get("/api/v1/datasets", handleListDatasets);
+	app.post("/api/v1/datasets", upload.single("archive"), handlePostDataset);
+	app.get("/api/v1/datasets/:id", handleGetDataset);
+
+	app.get("/api/v2/datasets", handleListDatasets);
+	app.post("/api/v2/datasets", upload.single("archive"), handlePostDataset);
+	app.get("/api/v2/datasets/:id", handleGetDataset);
 
 	app.post("/api/v1/search", async (req, res) => {
 		const fields: Record<string, string> = {};
