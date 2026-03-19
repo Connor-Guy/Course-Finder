@@ -741,9 +741,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 				const furniture = getTextContent(furnitureCell);
 				const type = getTextContent(typeCell);
 
-				const hrefLink =
-					(hrefCell ? findElementsByTag(hrefCell, "a")[0] : null) ??
-					numberLink;
+				const hrefLink = (hrefCell ? findElementsByTag(hrefCell, "a")[0] : null) ?? numberLink;
 
 				const href = getAttrValue(hrefLink, "href");
 

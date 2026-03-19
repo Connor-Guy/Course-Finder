@@ -116,7 +116,9 @@ describe("REST API v1", function () {
 		}
 
 		if (res) {
-			throw new Error(`waitForDatasetCompletion timed out. Last status=${res.status}, body=${JSON.stringify(res.body)}`);
+			throw new Error(
+				`waitForDatasetCompletion timed out. Last status=${res.status}, body=${JSON.stringify(res.body)}`
+			);
 		}
 		throw new Error("waitForDatasetCompletion timed out before any response was received");
 	}
@@ -287,7 +289,7 @@ describe("REST API v1", function () {
 		expect(res.body).to.include({
 			status: "processing",
 			kind: "course_offerings",
-			message: "Processing in progress",
+			message: "Dataset accepted for processing",
 		});
 
 		await pollDataset(app, id);
@@ -1946,12 +1948,14 @@ describe("REST API v1", function () {
 	});
 
 	it("POST /api/v2/search should return 400 when WHERE is missing", async () => {
-		const res = await request(app).post("/api/v2/search").send({
-			kind: "course_offerings",
-			query: {
-				OPTIONS: { COLUMNS: ["dept"] },
-			},
-		});
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				kind: "course_offerings",
+				query: {
+					OPTIONS: { COLUMNS: ["dept"] },
+				},
+			});
 
 		expect(res).to.have.property("status", BAD_REQUEST);
 		expect(res.body).to.deep.equal({
@@ -1961,12 +1965,14 @@ describe("REST API v1", function () {
 	});
 
 	it("POST /api/v2/search should return 400 when OPTIONS is missing", async () => {
-		const res = await request(app).post("/api/v2/search").send({
-			kind: "course_offerings",
-			query: {
-				WHERE: {},
-			},
-		});
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				kind: "course_offerings",
+				query: {
+					WHERE: {},
+				},
+			});
 
 		expect(res).to.have.property("status", BAD_REQUEST);
 		expect(res.body).to.deep.equal({
@@ -1976,13 +1982,15 @@ describe("REST API v1", function () {
 	});
 
 	it("POST /api/v2/search should return 400 when COLUMNS is missing", async () => {
-		const res = await request(app).post("/api/v2/search").send({
-			kind: "course_offerings",
-			query: {
-				WHERE: {},
-				OPTIONS: {},
-			},
-		});
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				kind: "course_offerings",
+				query: {
+					WHERE: {},
+					OPTIONS: {},
+				},
+			});
 
 		expect(res).to.have.property("status", BAD_REQUEST);
 		expect(res.body).to.deep.equal({
@@ -1992,15 +2000,17 @@ describe("REST API v1", function () {
 	});
 
 	it("POST /api/v2/search should return 400 when COLUMNS contains an unknown facilities key", async () => {
-		const res = await request(app).post("/api/v2/search").send({
-			kind: "facilities",
-			query: {
-				WHERE: {},
-				OPTIONS: {
-					COLUMNS: ["building", "avg"],
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				kind: "facilities",
+				query: {
+					WHERE: {},
+					OPTIONS: {
+						COLUMNS: ["building", "avg"],
+					},
 				},
-			},
-		});
+			});
 
 		expect(res).to.have.property("status", BAD_REQUEST);
 		expect(res.body).to.deep.equal({
@@ -2010,16 +2020,18 @@ describe("REST API v1", function () {
 	});
 
 	it("POST /api/v2/search should return 400 when ORDER object is malformed", async () => {
-		const res = await request(app).post("/api/v2/search").send({
-			kind: "facilities",
-			query: {
-				WHERE: {},
-				OPTIONS: {
-					COLUMNS: ["building", "seats"],
-					ORDER: { dir: "SIDEWAYS", keys: [] },
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				kind: "facilities",
+				query: {
+					WHERE: {},
+					OPTIONS: {
+						COLUMNS: ["building", "seats"],
+						ORDER: { dir: "SIDEWAYS", keys: [] },
+					},
 				},
-			},
-		});
+			});
 
 		expect(res).to.have.property("status", BAD_REQUEST);
 		expect(res.body).to.deep.equal({
@@ -2029,14 +2041,16 @@ describe("REST API v1", function () {
 	});
 
 	it("POST /api/v2/search should return 400 when TRANSFORMATIONS is not an object", async () => {
-		const res = await request(app).post("/api/v2/search").send({
-			kind: "course_offerings",
-			query: {
-				WHERE: {},
-				OPTIONS: { COLUMNS: ["dept"] },
-				TRANSFORMATIONS: 123,
-			},
-		});
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				kind: "course_offerings",
+				query: {
+					WHERE: {},
+					OPTIONS: { COLUMNS: ["dept"] },
+					TRANSFORMATIONS: 123,
+				},
+			});
 
 		expect(res).to.have.property("status", BAD_REQUEST);
 		expect(res.body).to.deep.equal({
@@ -2046,17 +2060,19 @@ describe("REST API v1", function () {
 	});
 
 	it("POST /api/v2/search should return 400 when GROUP is empty", async () => {
-		const res = await request(app).post("/api/v2/search").send({
-			kind: "course_offerings",
-			query: {
-				WHERE: {},
-				OPTIONS: { COLUMNS: ["dept"] },
-				TRANSFORMATIONS: {
-					GROUP: [],
-					APPLY: [],
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				kind: "course_offerings",
+				query: {
+					WHERE: {},
+					OPTIONS: { COLUMNS: ["dept"] },
+					TRANSFORMATIONS: {
+						GROUP: [],
+						APPLY: [],
+					},
 				},
-			},
-		});
+			});
 
 		expect(res).to.have.property("status", BAD_REQUEST);
 		expect(res.body).to.deep.equal({
@@ -2066,17 +2082,19 @@ describe("REST API v1", function () {
 	});
 
 	it("POST /api/v2/search should return 400 when GROUP contains an unknown key", async () => {
-		const res = await request(app).post("/api/v2/search").send({
-			kind: "facilities",
-			query: {
-				WHERE: {},
-				OPTIONS: { COLUMNS: ["building"] },
-				TRANSFORMATIONS: {
-					GROUP: ["avg"],
-					APPLY: [],
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				kind: "facilities",
+				query: {
+					WHERE: {},
+					OPTIONS: { COLUMNS: ["building"] },
+					TRANSFORMATIONS: {
+						GROUP: ["avg"],
+						APPLY: [],
+					},
 				},
-			},
-		});
+			});
 
 		expect(res).to.have.property("status", BAD_REQUEST);
 		expect(res.body).to.deep.equal({
@@ -2086,17 +2104,19 @@ describe("REST API v1", function () {
 	});
 
 	it("POST /api/v2/search should return 400 when APPLY is not an array", async () => {
-		const res = await request(app).post("/api/v2/search").send({
-			kind: "course_offerings",
-			query: {
-				WHERE: {},
-				OPTIONS: { COLUMNS: ["dept"] },
-				TRANSFORMATIONS: {
-					GROUP: ["dept"],
-					APPLY: 5,
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				kind: "course_offerings",
+				query: {
+					WHERE: {},
+					OPTIONS: { COLUMNS: ["dept"] },
+					TRANSFORMATIONS: {
+						GROUP: ["dept"],
+						APPLY: 5,
+					},
 				},
-			},
-		});
+			});
 
 		expect(res).to.have.property("status", BAD_REQUEST);
 		expect(res.body).to.deep.equal({
@@ -2106,17 +2126,19 @@ describe("REST API v1", function () {
 	});
 
 	it("POST /api/v2/search should return 400 when APPLY keys are duplicated", async () => {
-		const res = await request(app).post("/api/v2/search").send({
-			kind: "course_offerings",
-			query: {
-				WHERE: {},
-				OPTIONS: { COLUMNS: ["dept", "x"] },
-				TRANSFORMATIONS: {
-					GROUP: ["dept"],
-					APPLY: [{ x: { MAX: "avg" } }, { x: { MIN: "avg" } }],
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				kind: "course_offerings",
+				query: {
+					WHERE: {},
+					OPTIONS: { COLUMNS: ["dept", "x"] },
+					TRANSFORMATIONS: {
+						GROUP: ["dept"],
+						APPLY: [{ x: { MAX: "avg" } }, { x: { MIN: "avg" } }],
+					},
 				},
-			},
-		});
+			});
 
 		expect(res).to.have.property("status", BAD_REQUEST);
 		expect(res.body).to.deep.equal({
@@ -2126,17 +2148,19 @@ describe("REST API v1", function () {
 	});
 
 	it("POST /api/v2/search should return 400 when APPLY token is unknown", async () => {
-		const res = await request(app).post("/api/v2/search").send({
-			kind: "course_offerings",
-			query: {
-				WHERE: {},
-				OPTIONS: { COLUMNS: ["dept", "x"] },
-				TRANSFORMATIONS: {
-					GROUP: ["dept"],
-					APPLY: [{ x: { MEDIAN: "avg" } }],
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				kind: "course_offerings",
+				query: {
+					WHERE: {},
+					OPTIONS: { COLUMNS: ["dept", "x"] },
+					TRANSFORMATIONS: {
+						GROUP: ["dept"],
+						APPLY: [{ x: { MEDIAN: "avg" } }],
+					},
 				},
-			},
-		});
+			});
 
 		expect(res).to.have.property("status", BAD_REQUEST);
 		expect(res.body).to.deep.equal({
@@ -2146,17 +2170,19 @@ describe("REST API v1", function () {
 	});
 
 	it("POST /api/v2/search should return 400 when APPLY field is invalid", async () => {
-		const res = await request(app).post("/api/v2/search").send({
-			kind: "facilities",
-			query: {
-				WHERE: {},
-				OPTIONS: { COLUMNS: ["building", "x"] },
-				TRANSFORMATIONS: {
-					GROUP: ["building"],
-					APPLY: [{ x: { MAX: "avg" } }],
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				kind: "facilities",
+				query: {
+					WHERE: {},
+					OPTIONS: { COLUMNS: ["building", "x"] },
+					TRANSFORMATIONS: {
+						GROUP: ["building"],
+						APPLY: [{ x: { MAX: "avg" } }],
+					},
 				},
-			},
-		});
+			});
 
 		expect(res).to.have.property("status", BAD_REQUEST);
 		expect(res.body).to.deep.equal({
@@ -2166,17 +2192,19 @@ describe("REST API v1", function () {
 	});
 
 	it("POST /api/v2/search should return 400 when COLUMNS contains a key not in GROUP or APPLY", async () => {
-		const res = await request(app).post("/api/v2/search").send({
-			kind: "course_offerings",
-			query: {
-				WHERE: {},
-				OPTIONS: { COLUMNS: ["dept", "avg"] },
-				TRANSFORMATIONS: {
-					GROUP: ["dept"],
-					APPLY: [],
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				kind: "course_offerings",
+				query: {
+					WHERE: {},
+					OPTIONS: { COLUMNS: ["dept", "avg"] },
+					TRANSFORMATIONS: {
+						GROUP: ["dept"],
+						APPLY: [],
+					},
 				},
-			},
-		});
+			});
 
 		expect(res).to.have.property("status", BAD_REQUEST);
 		expect(res.body).to.deep.equal({
@@ -2186,17 +2214,19 @@ describe("REST API v1", function () {
 	});
 
 	it("POST /api/v2/search should return 400 when a GROUP key is missing from COLUMNS", async () => {
-		const res = await request(app).post("/api/v2/search").send({
-			kind: "course_offerings",
-			query: {
-				WHERE: {},
-				OPTIONS: { COLUMNS: ["x"] },
-				TRANSFORMATIONS: {
-					GROUP: ["dept"],
-					APPLY: [{ x: { MAX: "avg" } }],
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				kind: "course_offerings",
+				query: {
+					WHERE: {},
+					OPTIONS: { COLUMNS: ["x"] },
+					TRANSFORMATIONS: {
+						GROUP: ["dept"],
+						APPLY: [{ x: { MAX: "avg" } }],
+					},
 				},
-			},
-		});
+			});
 
 		expect(res).to.have.property("status", BAD_REQUEST);
 		expect(res.body).to.deep.equal({
@@ -2227,9 +2257,7 @@ describe("REST API v1", function () {
 			});
 
 		expect(res).to.have.property("status", OK);
-		expect(res.body).to.deep.equal([
-			{ building: "IKB", minSeats: 20, sumSeats: 60 },
-		]);
+		expect(res.body).to.deep.equal([{ building: "IKB", minSeats: 20, sumSeats: 60 }]);
 	});
 
 	it("POST /api/v2/search should support COUNT on a string field", async () => {
@@ -2523,7 +2551,15 @@ describe("REST API v1", function () {
 
 	it("GET /api/v2/buildings/{building}/rooms should list persisted rooms", async function () {
 		await seedBuilding("IKB", "Irving K. Barber Learning Centre", "1961 East Mall", 49.269, -123.253);
-		await seedRoom("IKB", "IKB_101", "101", 40, "Lecture Hall", "Fixed Tables/Movable Chairs", "http://example.com/IKB/101");
+		await seedRoom(
+			"IKB",
+			"IKB_101",
+			"101",
+			40,
+			"Lecture Hall",
+			"Fixed Tables/Movable Chairs",
+			"http://example.com/IKB/101"
+		);
 		await seedRoom("IKB", "IKB_102", "102", 20, "Lab", "Movable Chairs", "http://example.com/IKB/102");
 
 		const res = await request(app).get("/api/v2/buildings/IKB/rooms");
@@ -2571,13 +2607,15 @@ describe("REST API v1", function () {
 	});
 
 	it("POST /api/v2/search should return 400 when OR is empty", async () => {
-		const res = await request(app).post("/api/v2/search").send({
-			kind: "facilities",
-			query: {
-				WHERE: { OR: [] },
-				OPTIONS: { COLUMNS: ["building"] },
-			},
-		});
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				kind: "facilities",
+				query: {
+					WHERE: { OR: [] },
+					OPTIONS: { COLUMNS: ["building"] },
+				},
+			});
 
 		expect(res).to.have.property("status", BAD_REQUEST);
 		expect(res.body).to.deep.equal({
@@ -2587,13 +2625,15 @@ describe("REST API v1", function () {
 	});
 
 	it("POST /api/v2/search should return 400 when NOT is not a filter object", async () => {
-		const res = await request(app).post("/api/v2/search").send({
-			kind: "facilities",
-			query: {
-				WHERE: { NOT: 7 },
-				OPTIONS: { COLUMNS: ["building"] },
-			},
-		});
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				kind: "facilities",
+				query: {
+					WHERE: { NOT: 7 },
+					OPTIONS: { COLUMNS: ["building"] },
+				},
+			});
 
 		expect(res).to.have.property("status", BAD_REQUEST);
 		expect(res.body).to.deep.equal({
@@ -2603,13 +2643,15 @@ describe("REST API v1", function () {
 	});
 
 	it("POST /api/v2/search should return 400 when IS uses invalid asterisk placement", async () => {
-		const res = await request(app).post("/api/v2/search").send({
-			kind: "facilities",
-			query: {
-				WHERE: { IS: { building: "I*KB" } },
-				OPTIONS: { COLUMNS: ["building"] },
-			},
-		});
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				kind: "facilities",
+				query: {
+					WHERE: { IS: { building: "I*KB" } },
+					OPTIONS: { COLUMNS: ["building"] },
+				},
+			});
 
 		expect(res).to.have.property("status", BAD_REQUEST);
 		expect(res.body).to.deep.equal({
@@ -2623,16 +2665,18 @@ describe("REST API v1", function () {
 		await seedSection("cpsc210", "s1", "holmes", 2024, 85);
 		await seedSection("cpsc210", "s2", "wolfman", 2024, 70);
 
-		const res = await request(app).post("/api/v2/search").send({
-			kind: "course_offerings",
-			query: {
-				WHERE: {},
-				OPTIONS: {
-					COLUMNS: ["avg"],
-					ORDER: "avg",
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				kind: "course_offerings",
+				query: {
+					WHERE: {},
+					OPTIONS: {
+						COLUMNS: ["avg"],
+						ORDER: "avg",
+					},
 				},
-			},
-		});
+			});
 
 		expect(res).to.have.property("status", OK);
 		expect(res.body).to.deep.equal([{ avg: 70 }, { avg: 85 }]);
@@ -2643,22 +2687,22 @@ describe("REST API v1", function () {
 		await seedRoom("IKB", "IKB_101", "101", 40, "Lecture Hall");
 		await seedRoom("IKB", "IKB_102", "102", 20, "Lab");
 
-		const res = await request(app).post("/api/v2/search").send({
-			kind: "facilities",
-			query: {
-				WHERE: {
-					AND: [{ GT: { seats: 10 } }, { NOT: { IS: { type: "Lab" } } }],
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				kind: "facilities",
+				query: {
+					WHERE: {
+						AND: [{ GT: { seats: 10 } }, { NOT: { IS: { type: "Lab" } } }],
+					},
+					OPTIONS: {
+						COLUMNS: ["number", "type", "seats"],
+					},
 				},
-				OPTIONS: {
-					COLUMNS: ["number", "type", "seats"],
-				},
-			},
-		});
+			});
 
 		expect(res).to.have.property("status", OK);
-		expect(res.body).to.deep.equal([
-			{ number: "101", type: "Lecture Hall", seats: 40 },
-		]);
+		expect(res.body).to.deep.equal([{ number: "101", type: "Lecture Hall", seats: 40 }]);
 	});
 
 	it("POST /api/v2/search should return 413 when transformed results exceed 5000", async function () {
@@ -2689,15 +2733,17 @@ describe("REST API v1", function () {
 		}
 		await Promise.all(writes);
 
-		const res = await request(app).post("/api/v2/search").send({
-			kind: "course_offerings",
-			query: {
-				WHERE: {},
-				OPTIONS: {
-					COLUMNS: ["instructor"],
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				kind: "course_offerings",
+				query: {
+					WHERE: {},
+					OPTIONS: {
+						COLUMNS: ["instructor"],
+					},
 				},
-			},
-		});
+			});
 
 		expect(res).to.have.property("status", 413);
 		expect(res.body).to.deep.equal({
