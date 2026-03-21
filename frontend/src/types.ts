@@ -1,8 +1,14 @@
+export type DatasetKind = "course_offerings" | "facilities";
+
 export type UploadResult = {
-	coursesAdded: number;
-	coursesModified: number;
-	sectionsAdded: number;
-	sectionsModified: number;
+	coursesAdded?: number;
+	coursesModified?: number;
+	sectionsAdded?: number;
+	sectionsModified?: number;
+	buildingsAdded?: number;
+	buildingsModified?: number;
+	roomsAdded?: number;
+	roomsModified?: number;
 };
 
 export type CourseRow = {
@@ -12,12 +18,6 @@ export type CourseRow = {
 	year: number;
 	instructor: string;
 	avg: number;
-};
-
-export type InsightCourseRow = CourseRow & {
-	pass: number;
-	fail: number;
-	audit: number;
 };
 
 export type SortField = keyof Pick<
@@ -37,4 +37,17 @@ export type SearchFilters = {
 export type SearchResponse = {
 	total?: number;
 	results: CourseRow[];
+};
+
+export type DepartmentInsight = {
+	dept: string;
+	enrollment: number;
+	avgGrade: number;
+	failRate: number;
+};
+
+export type FacilityRoomTypeInsight = {
+	roomType: string;
+	rooms: number;
+	seats: number;
 };

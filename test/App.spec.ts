@@ -2446,6 +2446,29 @@ describe("REST API v1", function () {
 		});
 	});
 
+	it("POST /api/v2/datasets should find index when zip entry paths use backslashes (Windows)", async () => {
+		const zip = new JSZip();
+		zip.file(
+			"campus\\index.htm",
+			"<html><body><table><tr><td>not the expected structure</td></tr></table></body></html>"
+		);
+		const buf = await zip.generateAsync({ type: "nodebuffer" });
+
+		const postRes = await request(app)
+			.post("/api/v2/datasets")
+			.field("kind", "facilities")
+			.attach("archive", buf, "facilities.zip");
+
+		expect(postRes).to.have.property("status", ACCEPTED);
+
+		const dataset = await waitForDatasetCompletion(postRes.body.id, "v2");
+		expect(dataset).to.include({
+			status: "failed",
+			kind: "facilities",
+			message: "No building table found in index.htm",
+		});
+	});
+
 	it("POST /api/v2/datasets should fail for facilities zip with unparsable building table", async () => {
 		const zip = await makeZip([
 			{

@@ -1,73 +1,40 @@
-# React + TypeScript + Vite
+# Course Explorer Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+This frontend visualizes InsightUBC data using interactive charts from `recharts`. Insights use **both**
+data kinds where applicable: **`course_offerings`** (enrollment and grade patterns) and **`facilities`**
+(room-type capacity). All data is fetched from the backend REST API (`/api/v2/search`).
 
-Currently, two official plugins are available:
+## Insight 1: Enrollment Demand by Department
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+- **Data kind:** `course_offerings`
+- **What it shows:** A bar chart of total enrollment (`pass + fail + audit`) per department.
+- **Interaction:** Hover tooltips and a brush slider for zooming into subsets of departments.
+- **Why this matters at UBC:** Faculty leaders can quickly see where demand is concentrated, which helps
+  prioritize teaching allocations, section planning, and scheduling support in high-pressure departments.
 
-## React Compiler
+## Insight 2: Grade vs Failure Pressure
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+- **Data kind:** `course_offerings`
+- **What it shows:** A scatter plot comparing department average grade (x-axis) and fail rate (y-axis),
+  with bubble size based on enrollment volume.
+- **Interaction:** Hover details for each bubble, department labels on points, and a range slider to
+  control how many top-demand departments are included.
+- **Why this matters at UBC:** Decision-makers can spot departments that combine high enrollment with
+  elevated failure pressure, which can guide targeted interventions such as tutoring, course redesign,
+  or additional TA support.
 
-## Expanding the ESLint configuration
+## Insight 3: Room Inventory by Type (Seats)
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+- **Data kind:** `facilities`
+- **What it shows:** A donut chart of how total **seat capacity** is distributed across **room types**
+  (grouped from backend facilities rows).
+- **Interaction:** Hover tooltips (seats, share of total, room count) and hover emphasis on segments.
+- **Why this matters at UBC:** Facilities planners can see whether capacity skews toward large lectures vs
+  smaller seminars or labs, informing renovations, scheduling blocks, and future building priorities.
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
+## Data Loading Notes
 
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-```
-
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
-
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
-
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-```
+- Insights load automatically on page load via backend API requests.
+- Course charts appear when `course_offerings` data exists; the facilities chart appears when
+  `facilities` data exists (otherwise that panel explains how to upload a facilities dataset).
+- TAs should not need manual configuration beyond having datasets available on the server.
