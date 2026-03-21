@@ -2147,6 +2147,28 @@ describe("REST API v1", function () {
 		});
 	});
 
+	it("POST /api/v2/search should return 400 when applykey contains underscore", async () => {
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				kind: "course_offerings",
+				query: {
+					WHERE: {},
+					OPTIONS: { COLUMNS: ["dept", "bad_key"] },
+					TRANSFORMATIONS: {
+						GROUP: ["dept"],
+						APPLY: [{ bad_key: { MAX: "avg" } }],
+					},
+				},
+			});
+
+		expect(res).to.have.property("status", BAD_REQUEST);
+		expect(res.body).to.deep.equal({
+			error: "Invalid query",
+			message: "applykey cannot be empty or contain underscore",
+		});
+	});
+
 	it("POST /api/v2/search should return 400 when APPLY token is unknown", async () => {
 		const res = await request(app)
 			.post("/api/v2/search")
@@ -2762,7 +2784,7 @@ describe("REST API v1", function () {
 				data: `
 				<html>
 					<body>
-						<table>
+						<table class="views-table">
 							<tr>
 								<td class="views-field views-field-title">
 									<a href="./campus/discover/buildings-and-classrooms/IKB.htm">Irving K. Barber Learning Centre</a>
@@ -2780,7 +2802,7 @@ describe("REST API v1", function () {
 				data: `
 				<html>
 					<body>
-						<table>
+						<table class="views-table">
 							<tr>
 								<td class="views-field views-field-field-room-number">
 									<a href="http://students.ubc.ca/campus/discover/buildings-and-classrooms/room/IKB-101">101</a>

@@ -157,7 +157,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		}
 	}
 
-	async function geolocateAddress(address: string): Promise<GeoPoint | null> {
+	async function fetchGeoFromHttp(address: string): Promise<GeoPoint | null> {
 		const url = `http://cs310.students.cs.ubc.ca:11316/api/v1/project_team${TEAM_NUMBER}/${encodeURIComponent(address)}`;
 
 		return new Promise((resolve) => {
@@ -591,7 +591,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			href: string;
 		};
 
-		const tables = findElementsByTag(indexDoc, "table");
+		const tables = findElementsByTag(indexDoc, "table").filter((t) => hasClass(t, "views-table"));
 
 		let buildingRows: any[] = [];
 		for (const table of tables) {
@@ -660,7 +660,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		rec.stats.buildings_seen = new Set(parsedBuildings.map((b) => b.shortname)).size;
 
 		for (const building of parsedBuildings) {
-			const geo = await geolocateAddress(building.address);
+			const geo = await fetchGeoFromHttp(building.address);
 			if (!geo) {
 				rec.stats.buildings_skipped += 1;
 				continue;
@@ -688,7 +688,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 				continue;
 			}
 
-			const roomTables = findElementsByTag(roomDoc, "table");
+			const roomTables = findElementsByTag(roomDoc, "table").filter((t) => hasClass(t, "views-table"));
 
 			let roomRows: any[] = [];
 			for (const table of roomTables) {
@@ -1082,6 +1082,9 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			}
 
 			const applyKey = Object.keys(item)[0];
+			if (applyKey.length === 0 || applyKey.includes("_")) {
+				return { errorMessage: "applykey cannot be empty or contain underscore" };
+			}
 			if (applyKeySet.has(applyKey)) {
 				return { errorMessage: "APPLY keys must be unique" };
 			}
@@ -1454,82 +1457,89 @@ export async function createApp(config: AppConfig): Promise<Application> {
 	}
 
 	async function handlePostDataset(req: express.Request, res: express.Response): Promise<void> {
-		const fields: Record<string, string> = {};
+		try {
+			const fields: Record<string, string> = {};
 
-		const kindRaw = req.body?.kind;
-		const archiveBuffer = req.file?.buffer as Buffer | undefined;
+			const kindRaw = req.body?.kind;
+			const archiveBuffer = req.file?.buffer as Buffer | undefined;
 
-		if (kindRaw === undefined) {
-			fields.kind = "required but missing";
-		} else if (kindRaw !== "course_offerings" && kindRaw !== "facilities") {
-			fields.kind = "expected to be course_offerings or facilities";
-		}
+			if (kindRaw === undefined) {
+				fields.kind = "required but missing";
+			} else if (kindRaw !== "course_offerings" && kindRaw !== "facilities") {
+				fields.kind = "expected to be course_offerings or facilities";
+			}
 
-		if (!req.file) {
-			fields.archive = "required but missing";
-		} else if (!req.file.buffer || req.file.size === 0) {
-			fields.archive = "expected non-empty file";
-		}
+			if (!req.file) {
+				fields.archive = "required but missing";
+			} else if (!req.file.buffer || req.file.size === 0) {
+				fields.archive = "expected non-empty file";
+			}
 
-		if (Object.keys(fields).length > 0) {
-			res.status(422).json({ error: "Validation failed", fields });
-			return;
-		}
+			if (Object.keys(fields).length > 0) {
+				res.status(422).json({ error: "Validation failed", fields });
+				return;
+			}
 
-		const kind = kindRaw as "course_offerings" | "facilities";
+			const kind = kindRaw as "course_offerings" | "facilities";
 
-		const id = newDatasetId();
-		const all = await readDatasets();
+			const id = newDatasetId();
+			const all = await readDatasets();
 
-		const stats: CourseOfferingsUploadStats | FacilitiesUploadStats =
-			kind === "course_offerings"
-				? {
-						files_total: 0,
-						files_processed: 0,
-						files_skipped: 0,
-						courses_seen: 0,
-						courses_added: 0,
-						courses_modified: 0,
-						sections_seen: 0,
-						sections_added: 0,
-						sections_modified: 0,
-					}
-				: {
-						buildings_total: 0,
-						buildings_processed: 0,
-						buildings_skipped: 0,
-						buildings_seen: 0,
-						buildings_added: 0,
-						buildings_modified: 0,
-						rooms_total: 0,
-						rooms_processed: 0,
-						rooms_skipped: 0,
-						rooms_seen: 0,
-						rooms_added: 0,
-						rooms_modified: 0,
-					};
+			const stats: CourseOfferingsUploadStats | FacilitiesUploadStats =
+				kind === "course_offerings"
+					? {
+							files_total: 0,
+							files_processed: 0,
+							files_skipped: 0,
+							courses_seen: 0,
+							courses_added: 0,
+							courses_modified: 0,
+							sections_seen: 0,
+							sections_added: 0,
+							sections_modified: 0,
+						}
+					: {
+							buildings_total: 0,
+							buildings_processed: 0,
+							buildings_skipped: 0,
+							buildings_seen: 0,
+							buildings_added: 0,
+							buildings_modified: 0,
+							rooms_total: 0,
+							rooms_processed: 0,
+							rooms_skipped: 0,
+							rooms_seen: 0,
+							rooms_added: 0,
+							rooms_modified: 0,
+						};
 
-		all[id] = {
-			id,
-			status: "processing",
-			kind,
-			stats,
-			message: "Dataset accepted for processing",
-		};
-		await writeDatasets(all);
+			all[id] = {
+				id,
+				status: "processing",
+				kind,
+				stats,
+				message: "Dataset accepted for processing",
+			};
+			await writeDatasets(all);
 
-		res.status(202).json({
-			id,
-			status: "processing",
-			kind,
-			message: "Dataset accepted for processing",
-		});
+			res.status(202).json({
+				id,
+				status: "processing",
+				kind,
+				message: "Dataset accepted for processing",
+			});
 
-		const buffer = archiveBuffer as Buffer;
-		if (kind === "course_offerings") {
-			void processCourseOfferringsZip(id, buffer);
-		} else {
-			void processFacilitiesZip(id, buffer);
+			const buffer = archiveBuffer as Buffer;
+			if (kind === "course_offerings") {
+				void processCourseOfferringsZip(id, buffer);
+			} else {
+				void processFacilitiesZip(id, buffer);
+			}
+		} catch (err: any) {
+			res.status(500).json({
+				error: "Internal server error",
+				message: err?.message ?? String(err),
+			});
 		}
 	}
 
@@ -2530,6 +2540,14 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			href: room.href,
 			seats: room.seats,
 		});
+	});
+
+	app.use((err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+		if (err instanceof multer.MulterError) {
+			res.status(400).json({ error: "Invalid upload", message: err.message });
+			return;
+		}
+		next(err);
 	});
 
 	return app;
