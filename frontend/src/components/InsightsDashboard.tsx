@@ -1,0 +1,236 @@
+import { useMemo, useState } from "react";
+import {
+	Bar,
+	BarChart,
+	Brush,
+	CartesianGrid,
+	Cell,
+	LabelList,
+	Legend,
+	Pie,
+	PieChart,
+	ResponsiveContainer,
+	Scatter,
+	ScatterChart,
+	Tooltip,
+	XAxis,
+	YAxis,
+	ZAxis,
+} from "recharts";
+import type { DepartmentInsight, FacilityRoomTypeInsight } from "../types";
+
+type Props = {
+	deptRows: DepartmentInsight[];
+	facilityRows: FacilityRoomTypeInsight[];
+	loading: boolean;
+	error?: string | null;
+};
+
+const PIE_COLORS = [
+	"#6366f1",
+	"#22c55e",
+	"#f97316",
+	"#ec4899",
+	"#14b8a6",
+	"#eab308",
+	"#a855f7",
+	"#64748b",
+];
+
+function round(value: number, digits = 1) {
+	const factor = 10 ** digits;
+	return Math.round(value * factor) / factor;
+}
+
+export function InsightsDashboard({ deptRows, facilityRows, loading, error }: Props) {
+	const [topCount, setTopCount] = useState(10);
+	const [activePieIndex, setActivePieIndex] = useState<number | undefined>(undefined);
+
+	const deptSummary = useMemo(() => deptRows.slice(), [deptRows]);
+
+	const scatterData = useMemo(
+		() =>
+			deptSummary
+				.slice(0, topCount)
+				.map((item) => ({ ...item, size: Math.max(8, Math.sqrt(item.enrollment) / 2) })),
+		[deptSummary, topCount],
+	);
+
+	const pieData = useMemo(
+		() =>
+			facilityRows.map((row) => ({
+				name: row.roomType,
+				rooms: row.rooms,
+				seats: row.seats,
+			})),
+		[facilityRows],
+	);
+
+	const totalSeats = useMemo(() => pieData.reduce((sum, d) => sum + d.seats, 0), [pieData]);
+
+	const hasAny = deptRows.length > 0 || facilityRows.length > 0;
+
+	return (
+		<section className="card">
+			<div className="resultsHeader">
+				<div>
+					<h2 style={{ margin: 0 }}>Data Insights</h2>
+					<div className="muted">
+						Course insights from <code>course_offerings</code>; facilities insight from{" "}
+						<code>facilities</code> (when loaded on the server).
+					</div>
+				</div>
+				<span className="muted">
+					{loading
+						? "Loading insights…"
+						: `${deptRows.length} depts · ${facilityRows.length} room-type groups`}
+				</span>
+			</div>
+
+			{error && <div className="banner banner-err">Insight error: {error}</div>}
+			{!error && !loading && !hasAny && (
+				<div className="empty">No data available for insights yet.</div>
+			)}
+
+			{hasAny && (
+				<div className="insightGrid">
+					{deptRows.length > 0 && (
+						<div className="insightCard">
+							<div className="insightHead">
+								<div>
+									<h3>Enrollment demand by department</h3>
+									<p className="insightKind">
+										<span className="kindPill kindPillCourse">course_offerings</span>
+									</p>
+									<p>Highlights where most learners are concentrated across UBC departments.</p>
+								</div>
+							</div>
+
+							<div className="chartWrap">
+								<ResponsiveContainer width="100%" height={320}>
+									<BarChart data={deptSummary}>
+										<CartesianGrid strokeDasharray="3 3" />
+										<XAxis dataKey="dept" />
+										<YAxis />
+										<Tooltip
+											formatter={(value: number) => [Number(value).toLocaleString(), "Students"]}
+										/>
+										<Legend />
+										<Bar dataKey="enrollment" name="Enrollment" />
+										<Brush dataKey="dept" height={22} travellerWidth={10} />
+									</BarChart>
+								</ResponsiveContainer>
+							</div>
+						</div>
+					)}
+
+					{deptRows.length > 0 && (
+						<div className="insightCard">
+							<div className="insightHead spread">
+								<div>
+									<h3>Grade outcomes and failure pressure</h3>
+									<p className="insightKind">
+										<span className="kindPill kindPillCourse">course_offerings</span>
+									</p>
+									<p>Compares average grade against failure rate in high-demand departments.</p>
+								</div>
+
+								<label className="rangeControl">
+									<span>Departments shown</span>
+									<input
+										type="range"
+										min="5"
+										max={Math.max(5, Math.min(20, deptSummary.length))}
+										value={Math.min(topCount, Math.max(5, Math.min(20, deptSummary.length)))}
+										onChange={(e) => setTopCount(Number(e.target.value))}
+									/>
+								</label>
+							</div>
+
+							<div className="chartWrap">
+								<ResponsiveContainer width="100%" height={320}>
+									<ScatterChart>
+										<CartesianGrid strokeDasharray="3 3" />
+										<XAxis type="number" dataKey="avgGrade" name="Average grade" unit="%" />
+										<YAxis type="number" dataKey="failRate" name="Failure rate" unit="%" />
+										<ZAxis type="number" dataKey="size" range={[80, 500]} />
+										<Tooltip
+											cursor={{ strokeDasharray: "3 3" }}
+											formatter={(value: number, name: string) => [round(value, 2), name]}
+											labelFormatter={(_, payload) => payload?.[0]?.payload?.dept ?? "Department"}
+										/>
+										<Scatter name="Departments" data={scatterData}>
+											<LabelList dataKey="dept" position="top" fontSize={11} />
+										</Scatter>
+									</ScatterChart>
+								</ResponsiveContainer>
+							</div>
+						</div>
+					)}
+
+					<div className="insightCard insightCardWide">
+						<div className="insightHead spread">
+							<div>
+								<h3>Room inventory by type (seats)</h3>
+								<p className="insightKind">
+									<span className="kindPill kindPillFacilities">facilities</span>
+								</p>
+								<p>
+								Shows how total seat capacity is distributed across room types (e.g. lecture vs
+									seminar), useful for space planning.
+								</p>
+							</div>
+						</div>
+
+						{facilityRows.length === 0 ? (
+							<div className="empty">
+								No facilities rows in the backend yet. Upload a facilities dataset (e.g.{" "}
+								<code>campus.zip</code>) to populate this chart.
+							</div>
+						) : (
+							<div className="chartWrap">
+								<ResponsiveContainer width="100%" height={340}>
+									<PieChart>
+										<Pie
+											data={pieData}
+											dataKey="seats"
+											nameKey="name"
+											cx="50%"
+											cy="50%"
+											innerRadius={70}
+											outerRadius={120}
+											paddingAngle={2}
+											activeIndex={activePieIndex}
+											onMouseEnter={(_, idx) => setActivePieIndex(idx)}
+											onMouseLeave={() => setActivePieIndex(undefined)}
+										>
+											{pieData.map((_, index) => (
+												<Cell key={`cell-${index}`} fill={PIE_COLORS[index % PIE_COLORS.length]} />
+											))}
+										</Pie>
+										<Tooltip
+											formatter={(value: number, _name, props) => {
+												const payload = props?.payload as { seats: number; rooms: number; name: string };
+												const pct =
+													totalSeats > 0 ? round((value / totalSeats) * 100, 1) : 0;
+												return [
+													`${value.toLocaleString()} seats (${pct}%) · ${payload?.rooms ?? 0} rooms`,
+													payload?.name ?? "Type",
+												];
+											}}
+										/>
+										<Legend
+											layout="horizontal"
+											verticalAlign="bottom"
+											wrapperStyle={{ fontSize: 12 }}
+										/>
+									</PieChart>
+								</ResponsiveContainer>
+							</div>
+						)}
+					</div>
+				</div>
+			)}
+		</section>
+	);
+}

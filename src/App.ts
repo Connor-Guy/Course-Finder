@@ -590,9 +590,13 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			return results;
 		};
 
-		const normalizeZipPath = (href: string): string => {
-			return href.replace(/^\.\//, "").replace(/^\/+/, "");
+		const normalizeZipPath = (href: string, basePrefix = ""): string => {
+			const cleaned = href.replace(/^\.\//, "").replace(/^\/+/, "");
+			return `${basePrefix}${cleaned}`;
 		};
+
+		/** Zip entries may use "\\" (Windows); JSZip keeps them as-is, so normalize before matching. */
+		const normalizeZipEntryPath = (name: string): string => name.replace(/^\/+/, "").replace(/\\/g, "/");
 
 		let zip: JSZip;
 		try {
@@ -604,33 +608,111 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			return;
 		}
 
-		const indexFile = zip.files["index.htm"];
-		if (!indexFile) {
+		const allFileNames = Object.keys(zip.files).filter((name) => !zip.files[name].dir);
+
+		console.log("\n[DEBUG] ===== ZIP CONTENTS =====");
+		console.log("[DEBUG] ZIP FILE COUNT:", allFileNames.length);
+		console.log("[DEBUG] FIRST 20 FILES:", allFileNames.slice(0, 20));
+
+		const indexCandidates = allFileNames.filter((name) => {
+			const normalized = normalizeZipEntryPath(name).toLowerCase();
+			return (
+				normalized === "index.htm" ||
+				normalized.endsWith("/index.htm") ||
+				normalized === "index.html" ||
+				normalized.endsWith("/index.html")
+			);
+		});
+
+		console.log("[DEBUG] INDEX CANDIDATES:", indexCandidates);
+
+		console.log("INDEX CANDIDATES:", indexCandidates);
+
+		if (indexCandidates.length === 0) {
 			rec.status = "failed";
 			rec.message = "Missing index.htm file";
 			await save();
 			return;
 		}
 
-		let indexContent: string;
-		try {
-			indexContent = await indexFile.async("string");
-		} catch {
+		const sortIndexCandidates = (candidates: string[]): string[] =>
+			candidates.slice().sort((a, b) => {
+				const na = normalizeZipEntryPath(a).toLowerCase();
+				const nb = normalizeZipEntryPath(b).toLowerCase();
+				const isRoot = (n: string) => n === "index.htm" || n === "index.html";
+				if (isRoot(na) !== isRoot(nb)) return isRoot(na) ? -1 : 1;
+				const bc = (n: string) => (n.includes("buildings-and-classrooms") ? 0 : 1);
+				if (bc(na) !== bc(nb)) return bc(na) - bc(nb);
+				return na.length - nb.length;
+			});
+
+		const getRowCells = (row: any): any[] => [
+			...findElementsByTag(row, "td"),
+			...findElementsByTag(row, "th"),
+		];
+
+		const findBuildingRowsInDoc = (doc: any): any[] => {
+			const tables = findElementsByTag(doc, "table").filter((t) => hasClass(t, "views-table"));
+			for (const table of tables) {
+				const rows = findElementsByTag(table, "tr");
+				const matchingRows = rows.filter((row) => {
+					const cells = getRowCells(row);
+					return (
+						cells.some((c) => hasClass(c, "views-field-title")) &&
+						cells.some((c) => hasClass(c, "views-field-field-building-code")) &&
+						cells.some((c) => hasClass(c, "views-field-field-building-address"))
+					);
+				});
+				if (matchingRows.length > 0) {
+					return matchingRows;
+				}
+			}
+			return [];
+		};
+
+		let indexPath: string | null = null;
+		let buildingRows: any[] = [];
+
+		for (const cand of sortIndexCandidates(indexCandidates)) {
+			const file = zip.files[cand];
+			let content: string;
+			try {
+				content = await file.async("string");
+			} catch {
+				continue;
+			}
+			let doc: any;
+			try {
+				doc = parse5.parse(content);
+			} catch {
+				continue;
+			}
+			const rows = findBuildingRowsInDoc(doc);
+			if (rows.length > 0) {
+				indexPath = cand;
+				buildingRows = rows;
+				break;
+			}
+		}
+
+		if (!indexPath || buildingRows.length === 0) {
 			rec.status = "failed";
-			rec.message = "index.htm could not be parsed";
+			rec.message = "No building table found in index.htm";
 			await save();
 			return;
 		}
 
-		let indexDoc: any;
-		try {
-			indexDoc = parse5.parse(indexContent);
-		} catch {
-			rec.status = "failed";
-			rec.message = "index.htm could not be parsed";
-			await save();
-			return;
+		const normIndexPath = normalizeZipEntryPath(indexPath);
+		const normLower = normIndexPath.toLowerCase();
+		let zipRoot = "";
+		if (normLower.endsWith("/index.htm")) {
+			zipRoot = normIndexPath.slice(0, -"index.htm".length);
+		} else if (normLower.endsWith("/index.html")) {
+			zipRoot = normIndexPath.slice(0, -"index.html".length);
 		}
+
+		console.log("[DEBUG] USING indexPath:", indexPath);
+		console.log("[DEBUG] zipRoot:", zipRoot || "<root>");
 
 		type ParsedBuilding = {
 			shortname: string;
@@ -647,37 +729,10 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			href: string;
 		};
 
-		const tables = findElementsByTag(indexDoc, "table").filter((t) => hasClass(t, "views-table"));
-
-		let buildingRows: any[] = [];
-		for (const table of tables) {
-			const rows = findElementsByTag(table, "tr");
-			const matchingRows = rows.filter((row) => {
-				const cells = findElementsByTag(row, "td");
-				return (
-					cells.some((c) => hasClass(c, "views-field-title")) &&
-					cells.some((c) => hasClass(c, "views-field-field-building-code")) &&
-					cells.some((c) => hasClass(c, "views-field-field-building-address"))
-				);
-			});
-
-			if (matchingRows.length > 0) {
-				buildingRows = matchingRows;
-				break;
-			}
-		}
-
-		if (buildingRows.length === 0) {
-			rec.status = "failed";
-			rec.message = "No building table found in index.htm";
-			await save();
-			return;
-		}
-
 		const parsedBuildings: ParsedBuilding[] = [];
 
 		for (const row of buildingRows) {
-			const cells = findElementsByTag(row, "td");
+			const cells = getRowCells(row);
 
 			const titleCell = cells.find((c) => hasClass(c, "views-field-title"));
 			const codeCell = cells.find((c) => hasClass(c, "views-field-field-building-code"));
@@ -704,11 +759,19 @@ export async function createApp(config: AppConfig): Promise<Application> {
 				continue;
 			}
 
+			const normalizedHref = normalizeZipPath(href, zipRoot);
+
+			console.log("[DEBUG] BUILDING PARSED:", {
+				shortname,
+				href,
+				normalizedHref,
+			});
+
 			parsedBuildings.push({
 				shortname,
 				fullname,
 				address,
-				href: normalizeZipPath(href),
+				href: normalizedHref,
 			});
 		}
 
@@ -759,8 +822,33 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 			rec.stats.buildings_processed += 1;
 
-			const buildingFile = zip.files[building.href];
+			function findZipFile(zip: JSZip, path: string): JSZip.JSZipObject | undefined {
+				const cleaned = normalizeZipEntryPath(path);
+				return (
+					zip.files[cleaned] ??
+					zip.files[cleaned.replace(/\//g, "\\")] ??
+					Object.values(zip.files).find((f) => {
+						if (f.dir) return false;
+						const fn = normalizeZipEntryPath(f.name);
+						return fn === cleaned || fn.endsWith(`/${cleaned}`);
+					})
+				);
+			}
+
+			console.log("\n[DEBUG] CHECKING BUILDING FILE:");
+			console.log("[DEBUG] building shortname:", building.shortname);
+			console.log("[DEBUG] requested href:", building.href);
+
+			const buildingFile = findZipFile(zip, building.href);
+
+			console.log("[DEBUG] resolved file:", buildingFile?.name ?? "<NOT FOUND>");
+
 			if (!buildingFile) {
+				console.log(
+					"[DEBUG] similar candidates:",
+					allFileNames.filter((n) => n.toLowerCase().includes(building.shortname.toLowerCase())).slice(0, 10)
+				);
+				rec.stats.buildings_skipped += 1;
 				continue;
 			}
 
@@ -801,6 +889,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			}
 
 			rec.stats.rooms_total += roomRows.length;
+			console.log("[DEBUG] ROOM ROWS FOUND:", roomRows.length, "for building", building.shortname);
 
 			const parsedRooms: ParsedRoom[] = [];
 
@@ -896,6 +985,9 @@ export async function createApp(config: AppConfig): Promise<Application> {
 				rec.stats.rooms_processed += 1;
 			}
 		}
+
+		console.log("\n[DEBUG] FINAL STATS:", rec.stats);
+		console.log("[DEBUG] ===== PROCESS COMPLETE =====\n");
 
 		rec.status = "completed";
 		rec.message = "Dataset processing complete";
@@ -1501,6 +1593,9 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 	async function handlePostDataset(req: express.Request, res: express.Response): Promise<void> {
 		try {
+			console.log("[UPLOAD] filename:", req.file?.originalname);
+			console.log("[UPLOAD] kind:", req.body?.kind);
+
 			const fields: Record<string, string> = {};
 			const kindRaw = req.body?.kind;
 			const archiveBuffer = req.file?.buffer as Buffer | undefined;
