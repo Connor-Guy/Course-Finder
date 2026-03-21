@@ -311,6 +311,14 @@ export async function createApp(config: AppConfig): Promise<Application> {
 					? String(idRaw)
 					: null;
 
+		const yearRaw = row?.Year;
+		const year =
+			typeof yearRaw === "string"
+				? yearRaw
+				: typeof yearRaw === "number" && Number.isFinite(yearRaw)
+					? String(yearRaw)
+					: null;
+
 		if (
 			id === null ||
 			typeof row?.Course !== "string" ||
@@ -318,7 +326,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			typeof row?.Professor !== "string" ||
 			typeof row?.Subject !== "string" ||
 			typeof row?.Section !== "string" ||
-			typeof row?.Year !== "string"
+			year === null
 		) {
 			return null;
 		}
@@ -339,7 +347,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			Professor: row.Professor,
 			Subject: row.Subject,
 			Section: row.Section,
-			Year: row.Year,
+			Year: year,
 			Avg: avg,
 			Pass: pass,
 			Fail: fail,
@@ -348,7 +356,6 @@ export async function createApp(config: AppConfig): Promise<Application> {
 	}
 
 	function offeringYearForCourseTitle(offering: CourseOfferingInput): number {
-		if (offering.Section === "overall") return 1900;
 		const year = toFiniteNumber(offering.Year);
 		return year ?? Number.NEGATIVE_INFINITY;
 	}
@@ -375,7 +382,9 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			return;
 		}
 
-		const courseFiles = Object.keys(zip.files).filter((name) => name.startsWith("courses/") && !zip.files[name].dir);
+		const courseFiles = Object.keys(zip.files).filter(
+			(name) => name.startsWith("courses/") && !zip.files[name].dir
+		);
 
 		if (courseFiles.length === 0) {
 			rec.status = "failed";
@@ -385,7 +394,6 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		}
 
 		rec.stats.files_total = courseFiles.length;
-
 		const offerings: CourseOfferingInput[] = [];
 
 		for (const name of courseFiles) {
@@ -429,17 +437,17 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 		for (const offering of offerings) {
 			const courseId = `${offering.Subject}${offering.Course}`;
+
 			const current = latestOfferingByCourse.get(courseId);
 
-			if (!current) {
+			// If this is an "overall", it ALWAYS wins
+			if (offering.Section === "overall") {
 				latestOfferingByCourse.set(courseId, offering);
 				continue;
 			}
 
-			const currentYear = offeringYearForCourseTitle(current);
-			const nextYear = offeringYearForCourseTitle(offering);
-
-			if (nextYear >= currentYear) {
+			// Otherwise, only set if nothing exists yet
+			if (!current) {
 				latestOfferingByCourse.set(courseId, offering);
 			}
 		}
