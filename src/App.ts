@@ -303,8 +303,16 @@ export async function createApp(config: AppConfig): Promise<Application> {
 	}
 
 	function parseCourseOfferingRow(row: any): CourseOfferingInput | null {
+		const idRaw = row?.id;
+		const id =
+			typeof idRaw === "string"
+				? idRaw
+				: typeof idRaw === "number" && Number.isFinite(idRaw)
+					? String(idRaw)
+					: null;
+
 		if (
-			typeof row?.id !== "string" ||
+			id === null ||
 			typeof row?.Course !== "string" ||
 			typeof row?.Title !== "string" ||
 			typeof row?.Professor !== "string" ||
@@ -325,7 +333,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		}
 
 		return {
-			id: row.id,
+			id,
 			Course: row.Course,
 			Title: row.Title,
 			Professor: row.Professor,
@@ -367,15 +375,14 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			return;
 		}
 
-		const coursesDir = zip.files["courses/"];
-		if (!coursesDir || !coursesDir.dir) {
+		const courseFiles = Object.keys(zip.files).filter((name) => name.startsWith("courses/") && !zip.files[name].dir);
+
+		if (courseFiles.length === 0) {
 			rec.status = "failed";
 			rec.message = "Missing root courses directory";
 			await save();
 			return;
 		}
-
-		const courseFiles = Object.keys(zip.files).filter((name) => name.startsWith("courses/") && !zip.files[name].dir);
 
 		rec.stats.files_total = courseFiles.length;
 
@@ -796,17 +803,17 @@ export async function createApp(config: AppConfig): Promise<Application> {
 				const seatsCell = cells.find((c) => hasClass(c, "views-field-field-room-capacity"));
 				const furnitureCell = cells.find((c) => hasClass(c, "views-field-field-room-furniture"));
 				const typeCell = cells.find((c) => hasClass(c, "views-field-field-room-type"));
-				const hrefCell = cells.find((c) => hasClass(c, "views-field-nothing"));
+				const hrefCell =
+					cells.find((c) => hasClass(c, "views-field-nothing")) ??
+					cells.find((c) => hasClass(c, "views-field-field-room-href"));
 
-				if (!numberCell || !seatsCell || !furnitureCell || !typeCell || !hrefCell) {
+				if (!numberCell || !seatsCell || !furnitureCell || !typeCell) {
 					rec.stats.rooms_skipped += 1;
 					continue;
 				}
 
 				const numberLink = findElementsByTag(numberCell, "a")[0];
-				const hrefLink = findElementsByTag(hrefCell, "a")[0];
-
-				if (!numberLink || !hrefLink) {
+				if (!numberLink) {
 					rec.stats.rooms_skipped += 1;
 					continue;
 				}
@@ -816,9 +823,11 @@ export async function createApp(config: AppConfig): Promise<Application> {
 				const seats = Number(seatsRaw);
 				const furniture = getTextContent(furnitureCell);
 				const type = getTextContent(typeCell);
+
+				const hrefLink = (hrefCell ? findElementsByTag(hrefCell, "a")[0] : null) ?? numberLink;
 				const href = getAttrValue(hrefLink, "href");
 
-				if (!number || !Number.isFinite(seats) || !furniture || !type || !href) {
+				if (!number || !Number.isFinite(seats) || !furniture || !href) {
 					rec.stats.rooms_skipped += 1;
 					continue;
 				}
