@@ -15,46 +15,27 @@ export type Application = ReturnType<typeof express>;
  * Configuration options for the application.
  */
 export type AppConfig = {
-	/**
-	 * The directory where application data will be stored enabling the application to persist data between restarts.
-	 *
-	 * @internal
-	 * During autograding, the directory will be deleted as a means to reset the application data between tests.
-	 */
 	readonly datadir: string;
 };
 
-/**
- * Initializes the application.
- */
-
 export async function createApp(config: AppConfig): Promise<Application> {
 	const app = express();
-
 	const { datadir } = config;
 
-	// Ensure the data directory exists
 	await fs.mkdir(datadir, { recursive: true });
 
-	// Configure multer to store file contents in memory
 	const upload = multer({ storage: multer.memoryStorage() });
 
-	// Make files in ../frontend/public accessible at http://localhost:<port>/
 	app.use(express.static("frontend/public"));
-
-	// Register middleware to parse request before passing them to request handlers
-	// Note: JSON parser must be place before raw parser because of wildcard matching done by raw parser below
 	app.use(express.json());
 	app.use(express.raw({ type: "application/*", limit: "10mb" }));
 	app.use(cors());
 
-	// Basic message to verify REST API is available
-	// You can see the message by going to http://localhost:<port>/api
 	app.get("/api", (_req, res) => {
 		res.send("App is running!");
 	});
 
-	function notFound(res: express.Response, kind: "course" | "section" | "building" | "room", id: string) {
+	function notFound(res: express.Response, kind: "course" | "section" | "building" | "room" | "dataset", id: string) {
 		res.status(404).json({
 			error: "Not found",
 			message: `no ${kind} with id '${id}'`,
@@ -79,7 +60,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		}
 	}
 
-	const TEAM_NUMBER = "077"; // change this if your actual team number is different
+	const TEAM_NUMBER = "077";
 
 	type GeoPoint = {
 		lat: number;
@@ -178,6 +159,10 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 						try {
 							const parsed = JSON.parse(raw);
+							if (parsed?.error) {
+								resolve(null);
+								return;
+							}
 							if (typeof parsed?.lat === "number" && typeof parsed?.lon === "number") {
 								resolve({ lat: parsed.lat, lon: parsed.lon });
 								return;
@@ -192,18 +177,15 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		});
 	}
 
-	// Helpers for dataset
 	type DatasetStatus = "processing" | "completed" | "failed";
 
 	type CourseOfferingsUploadStats = {
 		files_total: number;
 		files_processed: number;
 		files_skipped: number;
-
 		courses_seen: number;
 		courses_added: number;
 		courses_modified: number;
-
 		sections_seen: number;
 		sections_added: number;
 		sections_modified: number;
@@ -216,7 +198,6 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		buildings_seen: number;
 		buildings_added: number;
 		buildings_modified: number;
-
 		rooms_total: number;
 		rooms_processed: number;
 		rooms_skipped: number;
@@ -239,7 +220,9 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		try {
 			const raw = await fs.readFile(DATASET_FILE, "utf-8");
 			const parsed = JSON.parse(raw);
-			if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+			if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+				return parsed;
+			}
 			return {};
 		} catch {
 			return {};
@@ -254,24 +237,124 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		return `ds_${Date.now()}_${Math.floor(Math.random() * 1e9)}`;
 	}
 
-	async function processCourseOfferringsZip(datasetId: string, zipBuffer: Buffer): Promise<void> {
+	function validateBuildingBody(body: any): Record<string, string> {
+		const fields: Record<string, string> = {};
+
+		if (body?.name === undefined) fields.name = "required but missing";
+		else if (typeof body.name !== "string") fields.name = "expected a string";
+
+		if (body?.address === undefined) fields.address = "required but missing";
+		else if (typeof body.address !== "string") fields.address = "expected a string";
+
+		if (body?.lat === undefined) fields.lat = "required but missing";
+		else if (typeof body.lat !== "number") fields.lat = "expected a number";
+
+		if (body?.lon === undefined) fields.lon = "required but missing";
+		else if (typeof body.lon !== "number") fields.lon = "expected a number";
+
+		return fields;
+	}
+
+	function validateRoomBody(body: any, parentBuildingID?: string): Record<string, string> {
+		const fields: Record<string, string> = {};
+
+		if (body?.building === undefined) fields.building = "required but missing";
+		else if (typeof body.building !== "string") fields.building = "expected a string";
+		else if (parentBuildingID !== undefined && body.building !== parentBuildingID) {
+			fields.building = "must match parent building in path";
+		}
+
+		if (body?.number === undefined) fields.number = "required but missing";
+		else if (typeof body.number !== "string") fields.number = "expected a string";
+
+		if (body?.type === undefined) fields.type = "required but missing";
+		else if (typeof body.type !== "string") fields.type = "expected a string";
+
+		if (body?.furniture === undefined) fields.furniture = "required but missing";
+		else if (typeof body.furniture !== "string") fields.furniture = "expected a string";
+
+		if (body?.href === undefined) fields.href = "required but missing";
+		else if (typeof body.href !== "string") fields.href = "expected a string";
+
+		if (body?.seats === undefined) fields.seats = "required but missing";
+		else if (typeof body.seats !== "number" || body.seats < 0) fields.seats = "expected a number >= 0";
+
+		return fields;
+	}
+
+	type CourseOfferingInput = {
+		id: string;
+		Course: string;
+		Title: string;
+		Professor: string;
+		Subject: string;
+		Section: string;
+		Year: string;
+		Avg: number;
+		Pass: number;
+		Fail: number;
+		Audit: number;
+	};
+
+	function toFiniteNumber(x: unknown): number | null {
+		if (typeof x === "number" && Number.isFinite(x)) return x;
+		if (typeof x === "string" && x.trim() !== "" && Number.isFinite(Number(x))) return Number(x);
+		return null;
+	}
+
+	function parseCourseOfferingRow(row: any): CourseOfferingInput | null {
+		if (
+			typeof row?.id !== "string" ||
+			typeof row?.Course !== "string" ||
+			typeof row?.Title !== "string" ||
+			typeof row?.Professor !== "string" ||
+			typeof row?.Subject !== "string" ||
+			typeof row?.Section !== "string" ||
+			typeof row?.Year !== "string"
+		) {
+			return null;
+		}
+
+		const avg = toFiniteNumber(row.Avg);
+		const pass = toFiniteNumber(row.Pass);
+		const fail = toFiniteNumber(row.Fail);
+		const audit = toFiniteNumber(row.Audit);
+
+		if (avg === null || pass === null || fail === null || audit === null) {
+			return null;
+		}
+
+		return {
+			id: row.id,
+			Course: row.Course,
+			Title: row.Title,
+			Professor: row.Professor,
+			Subject: row.Subject,
+			Section: row.Section,
+			Year: row.Year,
+			Avg: avg,
+			Pass: pass,
+			Fail: fail,
+			Audit: audit,
+		};
+	}
+
+	function offeringYearForCourseTitle(offering: CourseOfferingInput): number {
+		if (offering.Section === "overall") return 1900;
+		const year = toFiniteNumber(offering.Year);
+		return year ?? Number.NEGATIVE_INFINITY;
+	}
+
+	async function processCourseOfferingsZip(datasetId: string, zipBuffer: Buffer): Promise<void> {
 		const all = await readDatasets();
 		const rec = all[datasetId] as DatasetRecord & { kind: "course_offerings"; stats: CourseOfferingsUploadStats };
-		if (!rec) return;
-
-		if (rec.kind !== "course_offerings") {
+		if (!rec || rec.kind !== "course_offerings") {
 			return;
 		}
 
 		const save = async () => {
 			all[datasetId] = rec;
 			await writeDatasets(all);
-		};
-
-		const toNum = (x: unknown): number | null => {
-			if (typeof x === "number" && Number.isFinite(x)) return x;
-			if (typeof x === "string" && x.trim() !== "" && Number.isFinite(Number(x))) return Number(x);
-			return null;
 		};
 
 		let zip: JSZip;
@@ -284,9 +367,8 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			return;
 		}
 
-		const hasCoursesRoot = Object.keys(zip.files).some((name) => name === "courses/" || name.startsWith("courses/"));
-
-		if (!hasCoursesRoot) {
+		const coursesDir = zip.files["courses/"];
+		if (!coursesDir || !coursesDir.dir) {
 			rec.status = "failed";
 			rec.message = "Missing root courses directory";
 			await save();
@@ -297,22 +379,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 		rec.stats.files_total = courseFiles.length;
 
-		type Offering = {
-			id: string;
-			Course: string;
-			Title: string;
-			Professor: string;
-			Subject: string;
-			Section: string;
-			Year: string;
-			yearNum: number;
-			Avg: number;
-			Pass: number;
-			Fail: number;
-			Audit: number;
-		};
-
-		const offerings: Offering[] = [];
+		const offerings: CourseOfferingInput[] = [];
 
 		for (const name of courseFiles) {
 			const text = await zip.files[name].async("string");
@@ -333,96 +400,58 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			rec.stats.files_processed += 1;
 
 			for (const row of parsed.result) {
-				const idRaw = row?.id;
-				const idStr =
-					typeof idRaw === "string"
-						? idRaw
-						: typeof idRaw === "number" && Number.isFinite(idRaw)
-							? String(idRaw)
-							: null;
-
-				if (
-					idStr === null ||
-					typeof row?.Course !== "string" ||
-					typeof row?.Title !== "string" ||
-					typeof row?.Professor !== "string" ||
-					typeof row?.Subject !== "string" ||
-					typeof row?.Section !== "string" ||
-					typeof row?.Year !== "string"
-				) {
-					continue;
+				const parsedRow = parseCourseOfferingRow(row);
+				if (parsedRow) {
+					offerings.push(parsedRow);
 				}
-
-				const avg = toNum(row.Avg);
-				const pass = toNum(row.Pass);
-				const fail = toNum(row.Fail);
-				const audit = toNum(row.Audit);
-				const yearNum = row.Section === "overall" ? 1900 : toNum(row.Year);
-
-				if (avg === null || pass === null || fail === null || audit === null || yearNum === null) {
-					continue;
-				}
-
-				offerings.push({
-					id: idStr,
-					Course: row.Course,
-					Title: row.Title,
-					Professor: row.Professor,
-					Subject: row.Subject,
-					Section: row.Section,
-					Year: row.Year,
-					yearNum,
-					Avg: avg,
-					Pass: pass,
-					Fail: fail,
-					Audit: audit,
-				});
 			}
 		}
 
 		const seenCourseIds = new Set<string>();
 		const seenSectionIds = new Set<string>();
 
-		for (const o of offerings) {
-			const courseId = `${o.Subject}${o.Course}`;
-			seenCourseIds.add(courseId);
-			seenSectionIds.add(`${courseId}.${o.id}`);
+		for (const offering of offerings) {
+			seenCourseIds.add(`${offering.Subject}${offering.Course}`);
+			seenSectionIds.add(offering.id);
 		}
 
 		rec.stats.courses_seen = seenCourseIds.size;
 		rec.stats.sections_seen = seenSectionIds.size;
 
-		const latestByCourse = new Map<string, Offering>();
+		const latestOfferingByCourse = new Map<string, CourseOfferingInput>();
 
-		for (const o of offerings) {
-			const courseId = `${o.Subject}${o.Course}`;
-			const prev = latestByCourse.get(courseId);
+		for (const offering of offerings) {
+			const courseId = `${offering.Subject}${offering.Course}`;
+			const current = latestOfferingByCourse.get(courseId);
 
-			if (!prev || o.yearNum > prev.yearNum) {
-				latestByCourse.set(courseId, o);
+			if (!current) {
+				latestOfferingByCourse.set(courseId, offering);
+				continue;
+			}
+
+			const currentYear = offeringYearForCourseTitle(current);
+			const nextYear = offeringYearForCourseTitle(offering);
+
+			if (nextYear >= currentYear) {
+				latestOfferingByCourse.set(courseId, offering);
 			}
 		}
 
-		for (const [courseId, o] of latestByCourse) {
+		for (const [courseId, offering] of latestOfferingByCourse.entries()) {
 			const coursePath = `${datadir}/${courseId}.json`;
-
-			let existing: any = null;
-			try {
-				existing = JSON.parse(await fs.readFile(coursePath, "utf-8"));
-			} catch {
-				existing = null;
-			}
 
 			const nextCourse = {
 				id: courseId,
-				code: o.Course,
-				title: o.Title,
-				dept: o.Subject,
+				code: offering.Course,
+				title: offering.Title,
+				dept: offering.Subject,
 				links: {
 					self: `/api/v1/courses/${courseId}`,
 					sections: `/api/v1/courses/${courseId}/sections`,
 				},
 			};
+
+			const existing = await readJsonIfExists<any>(coursePath);
 
 			if (!existing) {
 				await fs.writeFile(coursePath, JSON.stringify(nextCourse, null, 2), "utf-8");
@@ -438,31 +467,32 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			}
 		}
 
-		for (const o of offerings) {
-			const courseId = `${o.Subject}${o.Course}`;
-			const sectionId = o.id;
-			const sectionPath = `${datadir}/${courseId}.${sectionId}.json`;
+		for (const offering of offerings) {
+			const courseId = `${offering.Subject}${offering.Course}`;
+			const sectionId = offering.id;
 
-			let existing: any = null;
-			try {
-				existing = JSON.parse(await fs.readFile(sectionPath, "utf-8"));
-			} catch {
-				existing = null;
+			const yearNum = offering.Section === "overall" ? 1900 : toFiniteNumber(offering.Year);
+			if (yearNum === null) {
+				continue;
 			}
+
+			const sectionPath = `${datadir}/${courseId}.${sectionId}.json`;
 
 			const nextSection = {
 				id: sectionId,
-				instructor: o.Professor,
-				year: o.yearNum,
-				avg: o.Avg,
-				pass: o.Pass,
-				fail: o.Fail,
-				audit: o.Audit,
+				instructor: offering.Professor,
+				year: yearNum,
+				avg: offering.Avg,
+				pass: offering.Pass,
+				fail: offering.Fail,
+				audit: offering.Audit,
 				links: {
 					self: `/api/v1/courses/${courseId}/sections/${sectionId}`,
 					course: `/api/v1/courses/${courseId}`,
 				},
 			};
+
+			const existing = await readJsonIfExists<any>(sectionPath);
 
 			if (!existing) {
 				await fs.writeFile(sectionPath, JSON.stringify(nextSection, null, 2), "utf-8");
@@ -490,11 +520,10 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 	async function processFacilitiesZip(datasetId: string, zipBuffer: Buffer): Promise<void> {
 		const parse5 = await import("parse5");
+
 		const all = await readDatasets();
 		const rec = all[datasetId] as DatasetRecord & { kind: "facilities"; stats: FacilitiesUploadStats };
-		if (!rec) return;
-
-		if (rec.kind !== "facilities") {
+		if (!rec || rec.kind !== "facilities") {
 			return;
 		}
 
@@ -534,11 +563,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 			const walk = (curr: any) => {
 				if (!curr) return;
-
-				if (curr.nodeName === tagName) {
-					results.push(curr);
-				}
-
+				if (curr.nodeName === tagName) results.push(curr);
 				if (curr.childNodes && Array.isArray(curr.childNodes)) {
 					for (const child of curr.childNodes) {
 						walk(child);
@@ -682,89 +707,6 @@ export async function createApp(config: AppConfig): Promise<Application> {
 				continue;
 			}
 
-			let parsedRooms: ParsedRoom[] = [];
-
-			const buildingFile = zip.files[building.href];
-			if (buildingFile) {
-				try {
-					const roomContent = await buildingFile.async("string");
-					const roomDoc = parse5.parse(roomContent);
-
-					const roomTables = findElementsByTag(roomDoc, "table").filter((t) => hasClass(t, "views-table"));
-
-					let roomRows: any[] = [];
-					for (const table of roomTables) {
-						const rows = findElementsByTag(table, "tr");
-						const matchingRows = rows.filter((row) => {
-							const cells = findElementsByTag(row, "td");
-							return (
-								cells.some((c) => hasClass(c, "views-field-field-room-number")) &&
-								cells.some((c) => hasClass(c, "views-field-field-room-capacity")) &&
-								cells.some((c) => hasClass(c, "views-field-field-room-furniture")) &&
-								cells.some((c) => hasClass(c, "views-field-field-room-type"))
-							);
-						});
-
-						if (matchingRows.length > 0) {
-							roomRows = matchingRows;
-							break;
-						}
-					}
-
-					rec.stats.rooms_total += roomRows.length;
-
-					for (const row of roomRows) {
-						const cells = findElementsByTag(row, "td");
-
-						const numberCell = cells.find((c) => hasClass(c, "views-field-field-room-number"));
-						const seatsCell = cells.find((c) => hasClass(c, "views-field-field-room-capacity"));
-						const furnitureCell = cells.find((c) => hasClass(c, "views-field-field-room-furniture"));
-						const typeCell = cells.find((c) => hasClass(c, "views-field-field-room-type"));
-						const hrefCell =
-							cells.find((c) => hasClass(c, "views-field-nothing")) ??
-							cells.find((c) => hasClass(c, "views-field-field-room-href"));
-
-						if (!numberCell || !seatsCell || !furnitureCell || !typeCell) {
-							rec.stats.rooms_skipped += 1;
-							continue;
-						}
-
-						const numberLink = findElementsByTag(numberCell, "a")[0];
-						if (!numberLink) {
-							rec.stats.rooms_skipped += 1;
-							continue;
-						}
-
-						const number = getTextContent(numberLink);
-						const seatsRaw = getTextContent(seatsCell);
-						const seats = Number(seatsRaw);
-						const furniture = getTextContent(furnitureCell);
-						const type = getTextContent(typeCell);
-
-						const hrefLink = (hrefCell ? findElementsByTag(hrefCell, "a")[0] : null) ?? numberLink;
-						const href = getAttrValue(hrefLink, "href");
-
-						if (!number || !Number.isFinite(seats) || !furniture || !href) {
-							rec.stats.rooms_skipped += 1;
-							continue;
-						}
-
-						parsedRooms.push({
-							number,
-							seats,
-							furniture,
-							type,
-							href,
-						});
-					}
-				} catch {
-					// Building is still valid even if the linked room file is missing/unreadable/unparseable.
-					parsedRooms = [];
-				}
-			}
-
-			rec.stats.rooms_seen += parsedRooms.length;
-
 			const nextBuilding: BuildingRecord = {
 				id: building.shortname,
 				name: building.fullname,
@@ -776,6 +718,11 @@ export async function createApp(config: AppConfig): Promise<Application> {
 					rooms: `/api/v2/buildings/${building.shortname}/rooms`,
 				},
 			};
+
+			if (Object.keys(validateBuildingBody(nextBuilding)).length > 0) {
+				rec.stats.buildings_skipped += 1;
+				continue;
+			}
 
 			const existingBuilding = await readJsonIfExists<BuildingRecord>(buildingPath(building.shortname));
 
@@ -797,6 +744,96 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 			rec.stats.buildings_processed += 1;
 
+			const buildingFile = zip.files[building.href];
+			if (!buildingFile) {
+				continue;
+			}
+
+			let roomContent: string;
+			try {
+				roomContent = await buildingFile.async("string");
+			} catch {
+				continue;
+			}
+
+			let roomDoc: any;
+			try {
+				roomDoc = parse5.parse(roomContent);
+			} catch {
+				continue;
+			}
+
+			const roomTables = findElementsByTag(roomDoc, "table").filter((t) => hasClass(t, "views-table"));
+
+			let roomRows: any[] = [];
+			for (const table of roomTables) {
+				const rows = findElementsByTag(table, "tr");
+				const matchingRows = rows.filter((row) => {
+					const cells = findElementsByTag(row, "td");
+					return (
+						cells.some((c) => hasClass(c, "views-field-field-room-number")) &&
+						cells.some((c) => hasClass(c, "views-field-field-room-capacity")) &&
+						cells.some((c) => hasClass(c, "views-field-field-room-furniture")) &&
+						cells.some((c) => hasClass(c, "views-field-field-room-type")) &&
+						cells.some((c) => hasClass(c, "views-field-nothing"))
+					);
+				});
+
+				if (matchingRows.length > 0) {
+					roomRows = matchingRows;
+					break;
+				}
+			}
+
+			rec.stats.rooms_total += roomRows.length;
+
+			const parsedRooms: ParsedRoom[] = [];
+
+			for (const row of roomRows) {
+				const cells = findElementsByTag(row, "td");
+
+				const numberCell = cells.find((c) => hasClass(c, "views-field-field-room-number"));
+				const seatsCell = cells.find((c) => hasClass(c, "views-field-field-room-capacity"));
+				const furnitureCell = cells.find((c) => hasClass(c, "views-field-field-room-furniture"));
+				const typeCell = cells.find((c) => hasClass(c, "views-field-field-room-type"));
+				const hrefCell = cells.find((c) => hasClass(c, "views-field-nothing"));
+
+				if (!numberCell || !seatsCell || !furnitureCell || !typeCell || !hrefCell) {
+					rec.stats.rooms_skipped += 1;
+					continue;
+				}
+
+				const numberLink = findElementsByTag(numberCell, "a")[0];
+				const hrefLink = findElementsByTag(hrefCell, "a")[0];
+
+				if (!numberLink || !hrefLink) {
+					rec.stats.rooms_skipped += 1;
+					continue;
+				}
+
+				const number = getTextContent(numberLink);
+				const seatsRaw = getTextContent(seatsCell);
+				const seats = Number(seatsRaw);
+				const furniture = getTextContent(furnitureCell);
+				const type = getTextContent(typeCell);
+				const href = getAttrValue(hrefLink, "href");
+
+				if (!number || !Number.isFinite(seats) || !furniture || !type || !href) {
+					rec.stats.rooms_skipped += 1;
+					continue;
+				}
+
+				parsedRooms.push({
+					number,
+					seats,
+					furniture,
+					type,
+					href,
+				});
+			}
+
+			rec.stats.rooms_seen += parsedRooms.length;
+
 			for (const room of parsedRooms) {
 				const roomID = `${building.shortname}_${room.number}`;
 
@@ -813,6 +850,11 @@ export async function createApp(config: AppConfig): Promise<Application> {
 						building: `/api/v2/buildings/${building.shortname}`,
 					},
 				};
+
+				if (Object.keys(validateRoomBody(nextRoom, building.shortname)).length > 0) {
+					rec.stats.rooms_skipped += 1;
+					continue;
+				}
 
 				const existingRoom = await readJsonIfExists<RoomRecord>(roomPath(building.shortname, roomID));
 
@@ -844,7 +886,6 @@ export async function createApp(config: AppConfig): Promise<Application> {
 	}
 
 	type QueryKind = "course_offerings" | "facilities";
-
 	type SearchRow = Record<string, string | number>;
 
 	type SearchFilterNode =
@@ -899,12 +940,10 @@ export async function createApp(config: AppConfig): Promise<Application> {
 	function validateIsPattern(s: string): boolean {
 		const starPositions = [...s].map((ch, i) => (ch === "*" ? i : -1)).filter((i) => i !== -1);
 		if (starPositions.length === 0) return true;
-
 		const last = s.length - 1;
 		for (const p of starPositions) {
 			if (p !== 0 && p !== last) return false;
 		}
-
 		if (starPositions.length > 2) return false;
 		if (starPositions.length === 2 && !(starPositions[0] === 0 && starPositions[1] === last)) return false;
 		return true;
@@ -931,7 +970,6 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		const { mFields, sFields } = getKindFields(kind);
 
 		if (f === undefined || f === null) return null;
-
 		if (!isPlainObject(f)) return { errorMessage: "WHERE must be an object with at most one FILTER" };
 		if (Object.keys(f).length > 1) return { errorMessage: "WHERE must be an object with at most one FILTER" };
 		if (Object.keys(f).length === 0) return null;
@@ -1173,11 +1211,8 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		for (const row of rows) {
 			const groupKey = JSON.stringify(plan.group.map((g) => row[g]));
 			const bucket = groups.get(groupKey);
-			if (bucket) {
-				bucket.push(row);
-			} else {
-				groups.set(groupKey, [row]);
-			}
+			if (bucket) bucket.push(row);
+			else groups.set(groupKey, [row]);
 		}
 
 		const out: SearchRow[] = [];
@@ -1213,17 +1248,13 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 				if (rule.token === "SUM") {
 					let total = new Decimal(0);
-					for (const n of nums) {
-						total = total.add(new Decimal(n));
-					}
+					for (const n of nums) total = total.add(new Decimal(n));
 					next[rule.applyKey] = Number(total.toNumber().toFixed(2));
 					continue;
 				}
 
 				let total = new Decimal(0);
-				for (const n of nums) {
-					total = total.add(new Decimal(n));
-				}
+				for (const n of nums) total = total.add(new Decimal(n));
 				const avg = total.toNumber() / nums.length;
 				next[rule.applyKey] = Number(avg.toFixed(2));
 			}
@@ -1251,9 +1282,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 	function projectRows(rows: SearchRow[], columnsRaw: string[]): SearchRow[] {
 		return rows.map((row) => {
 			const out: SearchRow = {};
-			for (const c of columnsRaw) {
-				out[c] = row[c];
-			}
+			for (const c of columnsRaw) out[c] = row[c];
 			return out;
 		});
 	}
@@ -1397,12 +1426,8 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		const options = query.OPTIONS;
 		const transformationsRaw = query.TRANSFORMATIONS;
 
-		if (where === undefined) {
-			throw new Error("Missing WHERE");
-		}
-		if (options === undefined) {
-			throw new Error("Missing OPTIONS");
-		}
+		if (where === undefined) throw new Error("Missing WHERE");
+		if (options === undefined) throw new Error("Missing OPTIONS");
 
 		if (!isPlainObject(where) || Object.keys(where).length > 1) {
 			throw new Error("WHERE must be an object with at most one FILTER");
@@ -1415,9 +1440,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		const columnsRaw = options.COLUMNS;
 		const orderRaw = options.ORDER;
 
-		if (columnsRaw === undefined) {
-			throw new Error("Missing COLUMNS");
-		}
+		if (columnsRaw === undefined) throw new Error("Missing COLUMNS");
 		if (!Array.isArray(columnsRaw) || columnsRaw.length === 0 || columnsRaw.some((c) => typeof c !== "string")) {
 			throw new Error("Missing COLUMNS");
 		}
@@ -1456,14 +1479,12 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		}
 
 		const sortedRows = sortRows(transformedRows, orderPlan === null ? null : (orderPlan as OrderPlan));
-
 		return projectRows(sortedRows, columnsRaw);
 	}
 
 	async function handlePostDataset(req: express.Request, res: express.Response): Promise<void> {
 		try {
 			const fields: Record<string, string> = {};
-
 			const kindRaw = req.body?.kind;
 			const archiveBuffer = req.file?.buffer as Buffer | undefined;
 
@@ -1485,7 +1506,6 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			}
 
 			const kind = kindRaw as "course_offerings" | "facilities";
-
 			const id = newDatasetId();
 			const all = await readDatasets();
 
@@ -1535,7 +1555,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 			const buffer = archiveBuffer as Buffer;
 			if (kind === "course_offerings") {
-				void processCourseOfferringsZip(id, buffer);
+				void processCourseOfferingsZip(id, buffer);
 			} else {
 				void processFacilitiesZip(id, buffer);
 			}
@@ -1553,10 +1573,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		const rec = all[id];
 
 		if (!rec) {
-			res.status(404).json({
-				error: "Not found",
-				message: `no dataset with id '${id}'`,
-			});
+			notFound(res, "dataset", id);
 			return;
 		}
 
@@ -2254,29 +2271,14 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 	app.put("/api/v2/buildings/:building", async (req, res) => {
 		const buildingID = req.params.building;
-
-		const fields: Record<string, string> = {};
-		const name = req.body?.name;
-		if (name === undefined) fields.name = "required but missing";
-		else if (typeof name !== "string") fields.name = "expected a string";
-
-		const address = req.body?.address;
-		if (address === undefined) fields.address = "required but missing";
-		else if (typeof address !== "string") fields.address = "expected a string";
-
-		const lat = req.body?.lat;
-		if (lat === undefined) fields.lat = "required but missing";
-		else if (typeof lat !== "number") fields.lat = "expected a number";
-
-		const lon = req.body?.lon;
-		if (lon === undefined) fields.lon = "required but missing";
-		else if (typeof lon !== "number") fields.lon = "expected a number";
+		const fields = validateBuildingBody(req.body);
 
 		if (Object.keys(fields).length > 0) {
 			res.status(422).json({ error: "Validation failed", fields });
 			return;
 		}
 
+		const { name, address, lat, lon } = req.body;
 		const path = buildingPath(buildingID);
 		const existed = await fileExists(path);
 
@@ -2396,33 +2398,14 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			return;
 		}
 
-		const fields: Record<string, string> = {};
-		const { building, number, type, furniture, href, seats } = req.body ?? {};
-
-		if (building === undefined) fields.building = "required but missing";
-		else if (typeof building !== "string") fields.building = "expected a string";
-		else if (building !== buildingID) fields.building = "must match parent building in path";
-
-		if (number === undefined) fields.number = "required but missing";
-		else if (typeof number !== "string") fields.number = "expected a string";
-
-		if (type === undefined) fields.type = "required but missing";
-		else if (typeof type !== "string") fields.type = "expected a string";
-
-		if (furniture === undefined) fields.furniture = "required but missing";
-		else if (typeof furniture !== "string") fields.furniture = "expected a string";
-
-		if (href === undefined) fields.href = "required but missing";
-		else if (typeof href !== "string") fields.href = "expected a string";
-
-		if (seats === undefined) fields.seats = "required but missing";
-		else if (typeof seats !== "number" || seats < 0) fields.seats = "expected a number >= 0";
+		const fields = validateRoomBody(req.body, buildingID);
 
 		if (Object.keys(fields).length > 0) {
 			res.status(422).json({ error: "Validation failed", fields });
 			return;
 		}
 
+		const { building, number, type, furniture, href, seats } = req.body;
 		const path = roomPath(buildingID, roomID);
 		const existed = await fileExists(path);
 
