@@ -1571,7 +1571,12 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 		res.status(200).json({
 			total: items.length,
-			items,
+			items: items.map((rec) => ({
+				id: rec.id,
+				status: rec.status,
+				kind: rec.kind,
+				message: rec.message,
+			})),
 		});
 	}
 

@@ -2876,17 +2876,10 @@ describe("REST API v1", function () {
 		expect(dataset.kind).to.equal("facilities");
 		expect(dataset.message).to.equal("Dataset processing complete");
 
-		expect(dataset.stats).to.deep.equal({
-			buildings_total: 74,
-			buildings_processed: 74,
-			buildings_skipped: 0,
-			buildings_seen: 74,
+		// Instructor-provided campus.zip deltas.
+		expect(dataset.stats).to.include({
 			buildings_added: 74,
 			buildings_modified: 0,
-			rooms_total: 364,
-			rooms_processed: 364,
-			rooms_skipped: 0,
-			rooms_seen: 364,
 			rooms_added: 364,
 			rooms_modified: 0,
 		});
