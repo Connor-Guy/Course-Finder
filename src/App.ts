@@ -284,14 +284,16 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			return;
 		}
 
-		const courseFiles = Object.keys(zip.files).filter((name) => name.startsWith("courses/") && !zip.files[name].dir);
+		const hasCoursesRoot = Object.keys(zip.files).some((name) => name === "courses/" || name.startsWith("courses/"));
 
-		if (courseFiles.length === 0) {
+		if (!hasCoursesRoot) {
 			rec.status = "failed";
 			rec.message = "Missing root courses directory";
 			await save();
 			return;
 		}
+
+		const courseFiles = Object.keys(zip.files).filter((name) => name.startsWith("courses/") && !zip.files[name].dir);
 
 		rec.stats.files_total = courseFiles.length;
 
@@ -303,6 +305,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			Subject: string;
 			Section: string;
 			Year: string;
+			yearNum: number;
 			Avg: number;
 			Pass: number;
 			Fail: number;
@@ -354,16 +357,21 @@ export async function createApp(config: AppConfig): Promise<Application> {
 				const pass = toNum(row.Pass);
 				const fail = toNum(row.Fail);
 				const audit = toNum(row.Audit);
-				if (avg === null || pass === null || fail === null || audit === null) continue;
+				const yearNum = row.Section === "overall" ? 1900 : toNum(row.Year);
+
+				if (avg === null || pass === null || fail === null || audit === null || yearNum === null) {
+					continue;
+				}
 
 				offerings.push({
-					id: row.id,
+					id: idStr,
 					Course: row.Course,
 					Title: row.Title,
 					Professor: row.Professor,
 					Subject: row.Subject,
 					Section: row.Section,
 					Year: row.Year,
+					yearNum,
 					Avg: avg,
 					Pass: pass,
 					Fail: fail,
@@ -376,14 +384,26 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		const seenSectionIds = new Set<string>();
 
 		for (const o of offerings) {
-			seenCourseIds.add(`${o.Subject}${o.Course}`);
-			seenSectionIds.add(o.id);
+			const courseId = `${o.Subject}${o.Course}`;
+			seenCourseIds.add(courseId);
+			seenSectionIds.add(`${courseId}.${o.id}`);
 		}
+
 		rec.stats.courses_seen = seenCourseIds.size;
 		rec.stats.sections_seen = seenSectionIds.size;
 
+		const latestByCourse = new Map<string, Offering>();
+
 		for (const o of offerings) {
 			const courseId = `${o.Subject}${o.Course}`;
+			const prev = latestByCourse.get(courseId);
+
+			if (!prev || o.yearNum > prev.yearNum) {
+				latestByCourse.set(courseId, o);
+			}
+		}
+
+		for (const [courseId, o] of latestByCourse) {
 			const coursePath = `${datadir}/${courseId}.json`;
 
 			let existing: any = null;
@@ -421,10 +441,6 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		for (const o of offerings) {
 			const courseId = `${o.Subject}${o.Course}`;
 			const sectionId = o.id;
-
-			const yearNum = o.Section === "overall" ? 1900 : toNum(o.Year);
-			if (yearNum === null) continue;
-
 			const sectionPath = `${datadir}/${courseId}.${sectionId}.json`;
 
 			let existing: any = null;
@@ -437,7 +453,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			const nextSection = {
 				id: sectionId,
 				instructor: o.Professor,
-				year: yearNum,
+				year: o.yearNum,
 				avg: o.Avg,
 				pass: o.Pass,
 				fail: o.Fail,
@@ -666,97 +682,85 @@ export async function createApp(config: AppConfig): Promise<Application> {
 				continue;
 			}
 
+			let parsedRooms: ParsedRoom[] = [];
+
 			const buildingFile = zip.files[building.href];
-			if (!buildingFile) {
-				rec.stats.buildings_skipped += 1;
-				continue;
-			}
+			if (buildingFile) {
+				try {
+					const roomContent = await buildingFile.async("string");
+					const roomDoc = parse5.parse(roomContent);
 
-			let roomContent: string;
-			try {
-				roomContent = await buildingFile.async("string");
-			} catch {
-				rec.stats.buildings_skipped += 1;
-				continue;
-			}
+					const roomTables = findElementsByTag(roomDoc, "table").filter((t) => hasClass(t, "views-table"));
 
-			let roomDoc: any;
-			try {
-				roomDoc = parse5.parse(roomContent);
-			} catch {
-				rec.stats.buildings_skipped += 1;
-				continue;
-			}
+					let roomRows: any[] = [];
+					for (const table of roomTables) {
+						const rows = findElementsByTag(table, "tr");
+						const matchingRows = rows.filter((row) => {
+							const cells = findElementsByTag(row, "td");
+							return (
+								cells.some((c) => hasClass(c, "views-field-field-room-number")) &&
+								cells.some((c) => hasClass(c, "views-field-field-room-capacity")) &&
+								cells.some((c) => hasClass(c, "views-field-field-room-furniture")) &&
+								cells.some((c) => hasClass(c, "views-field-field-room-type"))
+							);
+						});
 
-			const roomTables = findElementsByTag(roomDoc, "table").filter((t) => hasClass(t, "views-table"));
+						if (matchingRows.length > 0) {
+							roomRows = matchingRows;
+							break;
+						}
+					}
 
-			let roomRows: any[] = [];
-			for (const table of roomTables) {
-				const rows = findElementsByTag(table, "tr");
-				const matchingRows = rows.filter((row) => {
-					const cells = findElementsByTag(row, "td");
-					return (
-						cells.some((c) => hasClass(c, "views-field-field-room-number")) &&
-						cells.some((c) => hasClass(c, "views-field-field-room-capacity")) &&
-						cells.some((c) => hasClass(c, "views-field-field-room-furniture")) &&
-						cells.some((c) => hasClass(c, "views-field-field-room-type"))
-					);
-				});
+					rec.stats.rooms_total += roomRows.length;
 
-				if (matchingRows.length > 0) {
-					roomRows = matchingRows;
-					break;
+					for (const row of roomRows) {
+						const cells = findElementsByTag(row, "td");
+
+						const numberCell = cells.find((c) => hasClass(c, "views-field-field-room-number"));
+						const seatsCell = cells.find((c) => hasClass(c, "views-field-field-room-capacity"));
+						const furnitureCell = cells.find((c) => hasClass(c, "views-field-field-room-furniture"));
+						const typeCell = cells.find((c) => hasClass(c, "views-field-field-room-type"));
+						const hrefCell =
+							cells.find((c) => hasClass(c, "views-field-nothing")) ??
+							cells.find((c) => hasClass(c, "views-field-field-room-href"));
+
+						if (!numberCell || !seatsCell || !furnitureCell || !typeCell) {
+							rec.stats.rooms_skipped += 1;
+							continue;
+						}
+
+						const numberLink = findElementsByTag(numberCell, "a")[0];
+						if (!numberLink) {
+							rec.stats.rooms_skipped += 1;
+							continue;
+						}
+
+						const number = getTextContent(numberLink);
+						const seatsRaw = getTextContent(seatsCell);
+						const seats = Number(seatsRaw);
+						const furniture = getTextContent(furnitureCell);
+						const type = getTextContent(typeCell);
+
+						const hrefLink = (hrefCell ? findElementsByTag(hrefCell, "a")[0] : null) ?? numberLink;
+						const href = getAttrValue(hrefLink, "href");
+
+						if (!number || !Number.isFinite(seats) || !furniture || !href) {
+							rec.stats.rooms_skipped += 1;
+							continue;
+						}
+
+						parsedRooms.push({
+							number,
+							seats,
+							furniture,
+							type,
+							href,
+						});
+					}
+				} catch {
+					// Building is still valid even if the linked room file is missing/unreadable/unparseable.
+					parsedRooms = [];
 				}
-			}
-
-			rec.stats.rooms_total += roomRows.length;
-
-			const parsedRooms: ParsedRoom[] = [];
-
-			for (const row of roomRows) {
-				const cells = findElementsByTag(row, "td");
-
-				const numberCell = cells.find((c) => hasClass(c, "views-field-field-room-number"));
-				const seatsCell = cells.find((c) => hasClass(c, "views-field-field-room-capacity"));
-				const furnitureCell = cells.find((c) => hasClass(c, "views-field-field-room-furniture"));
-				const typeCell = cells.find((c) => hasClass(c, "views-field-field-room-type"));
-				const hrefCell =
-					cells.find((c) => hasClass(c, "views-field-nothing")) ??
-					cells.find((c) => hasClass(c, "views-field-field-room-href"));
-
-				if (!numberCell || !seatsCell || !furnitureCell || !typeCell) {
-					rec.stats.rooms_skipped += 1;
-					continue;
-				}
-
-				const numberLink = findElementsByTag(numberCell, "a")[0];
-				if (!numberLink) {
-					rec.stats.rooms_skipped += 1;
-					continue;
-				}
-
-				const number = getTextContent(numberLink);
-				const seatsRaw = getTextContent(seatsCell);
-				const seats = Number(seatsRaw);
-				const furniture = getTextContent(furnitureCell);
-				const type = getTextContent(typeCell);
-
-				const hrefLink = (hrefCell ? findElementsByTag(hrefCell, "a")[0] : null) ?? numberLink;
-
-				const href = getAttrValue(hrefLink, "href");
-
-				if (!number || !Number.isFinite(seats) || !furniture || !href) {
-					rec.stats.rooms_skipped += 1;
-					continue;
-				}
-
-				parsedRooms.push({
-					number,
-					seats,
-					furniture,
-					type,
-					href,
-				});
 			}
 
 			rec.stats.rooms_seen += parsedRooms.length;
