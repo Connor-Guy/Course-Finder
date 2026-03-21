@@ -1,4 +1,13 @@
-import type { SearchFilters, SortDir, SortField, UploadResult, CourseRow } from "./types";
+import type {
+	SearchFilters,
+	SortDir,
+	SortField,
+	UploadResult,
+	CourseRow,
+	InsightCourseRow,
+} from "./types";
+
+
 
 async function readErrorMessage(resp: Response): Promise<string> {
 	try {
@@ -10,6 +19,42 @@ async function readErrorMessage(resp: Response): Promise<string> {
 		const t = await resp.text().catch(() => "");
 		return t || `${resp.status} ${resp.statusText}`;
 	}
+}
+
+export async function fetchInsightCourses(): Promise<InsightCourseRow[]> {
+	const body = {
+		kind: "course_offerings",
+		query: {
+			WHERE: {},
+			OPTIONS: {
+				COLUMNS: ["dept", "code", "title", "year", "instructor", "avg", "pass", "fail", "audit"],
+				ORDER: "year",
+			},
+		},
+	};
+
+	const resp = await fetch("/api/v1/search", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(body),
+	});
+
+	if (!resp.ok) throw new Error(await readErrorMessage(resp));
+
+	const data = await resp.json();
+	const rows = Array.isArray(data) ? data : [];
+
+	return rows.map((row) => ({
+		dept: String(row.dept ?? ""),
+		code: String(row.code ?? row.id ?? ""),
+		title: String(row.title ?? ""),
+		year: Number(row.year ?? 0),
+		instructor: String(row.instructor ?? ""),
+		avg: Number(row.avg ?? 0),
+		pass: Number(row.pass ?? 0),
+		fail: Number(row.fail ?? 0),
+		audit: Number(row.audit ?? 0),
+	}));
 }
 
 function sleep(ms: number) {

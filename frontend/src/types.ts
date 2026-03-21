@@ -14,6 +14,12 @@ export type CourseRow = {
 	avg: number;
 };
 
+export type InsightCourseRow = CourseRow & {
+	pass: number;
+	fail: number;
+	audit: number;
+};
+
 export type SortField = keyof Pick<
 	CourseRow,
 	"dept" | "code" | "title" | "year" | "instructor" | "avg"

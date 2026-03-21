@@ -1,10 +1,19 @@
 import { useEffect, useMemo, useState } from "react";
 import "./styles.css";
-import type { CourseRow, SearchFilters, SortDir, SortField, UploadResult } from "./types";
-import { searchCourses } from "./api";
+import type {
+	CourseRow,
+	InsightCourseRow,
+	SearchFilters,
+	SortDir,
+	SortField,
+	UploadResult,
+} from "./types";
 import { DatasetUploader } from "./components/DatasetUploader";
 import { Filters } from "./components/Filters";
 import { ResultsTable } from "./components/ResultsTable";
+import { fetchInsightCourses, searchCourses } from "./api";
+import { InsightsDashboard } from "./components/InsightsDashboard";
+
 
 type AppStatus = "ready" | "processing" | "error";
 
@@ -21,6 +30,11 @@ export default function App() {
 	const [rows, setRows] = useState<CourseRow[]>([]);
 	const [loading, setLoading] = useState(false);
 	const [searchError, setSearchError] = useState<string | null>(null);
+
+	// Chart state
+	const [insightRows, setInsightRows] = useState<InsightCourseRow[]>([]);
+	const [insightLoading, setInsightLoading] = useState(false);
+	const [insightError, setInsightError] = useState<string | null>(null);
 
 	const statusPill = useMemo(() => {
 		if (status === "processing") return { text: "Processing…", className: "pill pill-warn" };
@@ -45,9 +59,24 @@ export default function App() {
 		}
 	}
 
+	async function loadInsights() {
+		setInsightLoading(true);
+		setInsightError(null);
+
+		try {
+			setInsightRows(await fetchInsightCourses());
+		} catch (e: any) {
+			setInsightError(e?.message ?? String(e));
+			setInsightRows([]);
+		} finally {
+			setInsightLoading(false);
+		}
+	}
+
 	// Required: table shows data on initial load
 	useEffect(() => {
 		void runSearch();
+		void loadInsights();
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
 
@@ -86,7 +115,8 @@ export default function App() {
 						setStatus("ready");
 						setUploadResult(res);
 						setUploadError(null);
-						void runSearch(); // refresh results after upload
+						void runSearch();
+						void loadInsights();
 					}}
 					onError={(msg) => {
 						setStatus("error");
@@ -126,6 +156,12 @@ export default function App() {
 
 				{uploadError && <div className="banner banner-err"><b>Upload failed:</b> {uploadError}</div>}
 			</section>
+
+			<InsightsDashboard
+	rows={insightRows}
+	loading={insightLoading}
+	error={insightError}
+/>
 
 			<section className="grid">
 				<div className="card">

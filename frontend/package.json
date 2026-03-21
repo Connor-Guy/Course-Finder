@@ -8,12 +8,12 @@
 		"build": "tsc -b && vite build",
 		"lint": "eslint .",
 		"preview": "vite preview",
-
 		"demo": "concurrently -k -n BACKEND,FRONTEND -c green,cyan \"sh -c 'mkdir -p ../data && yarn --cwd .. start'\" \"wait-on http://localhost:4321/api && yarn dev --host\""
 	},
 	"dependencies": {
 		"react": "^19.2.0",
-		"react-dom": "^19.2.0"
+		"react-dom": "^19.2.0",
+		"recharts": "^2.15.4"
 	},
 	"devDependencies": {
 		"@eslint/js": "^9.39.1",
