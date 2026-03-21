@@ -9,6 +9,34 @@ const { OK, CREATED, ACCEPTED, NO_CONTENT, BAD_REQUEST, NOT_FOUND, UNPROCESSABLE
 
 const datadir = "./data" as const;
 
+function isCourseFile(file: string): boolean {
+	return (
+		file.endsWith(".json") &&
+		!file.endsWith(".building.json") &&
+		!file.endsWith(".room.json") &&
+		file !== "datasets.json" &&
+		file.split(".").length === 2
+	);
+}
+
+function isSectionFile(file: string): boolean {
+	return (
+		file.endsWith(".json") &&
+		!file.endsWith(".building.json") &&
+		!file.endsWith(".room.json") &&
+		file !== "datasets.json" &&
+		file.split(".").length === 3
+	);
+}
+
+function isBuildingFile(file: string): boolean {
+	return file.endsWith(".building.json");
+}
+
+function isRoomFile(file: string): boolean {
+	return file.endsWith(".room.json");
+}
+
 describe("REST API v1", function () {
 	let app: Application;
 
@@ -1835,6 +1863,13 @@ describe("REST API v1", function () {
 			courses_seen: 1,
 			sections_seen: 1,
 		});
+
+		// Sanity check: reported stats should match what got persisted to disk.
+		const files = await fs.readdir(datadir);
+		const coursesOnDisk = files.filter(isCourseFile).length;
+		const sectionsOnDisk = files.filter(isSectionFile).length;
+		expect(coursesOnDisk).to.equal(dataset.stats.courses_seen);
+		expect(sectionsOnDisk).to.equal(dataset.stats.sections_seen);
 	});
 
 	it("POST /api/v1/datasets accepts a valid course dataset and can be read back through v1 GET", async () => {
@@ -2856,6 +2891,13 @@ describe("REST API v1", function () {
 			type: "Lecture Hall",
 			furniture: "Fixed Tables/Movable Chairs",
 		});
+
+		// Sanity check: reported stats should match what got persisted to disk.
+		const files = await fs.readdir(datadir);
+		const buildingsOnDisk = files.filter(isBuildingFile).length;
+		const roomsOnDisk = files.filter(isRoomFile).length;
+		expect(buildingsOnDisk).to.equal(dataset.stats.buildings_added + dataset.stats.buildings_modified);
+		expect(roomsOnDisk).to.equal(dataset.stats.rooms_added + dataset.stats.rooms_modified);
 	});
 	it("POST /api/v2/datasets with campus.zip should produce expected facilities stats", async function () {
 		this.timeout(30000);
@@ -2883,5 +2925,12 @@ describe("REST API v1", function () {
 			rooms_added: 364,
 			rooms_modified: 0,
 		});
+
+		// Sanity check: reported stats should match what got persisted to disk.
+		const files = await fs.readdir(datadir);
+		const buildingsOnDisk = files.filter(isBuildingFile).length;
+		const roomsOnDisk = files.filter(isRoomFile).length;
+		expect(buildingsOnDisk).to.equal(dataset.stats.buildings_added + dataset.stats.buildings_modified);
+		expect(roomsOnDisk).to.equal(dataset.stats.rooms_added + dataset.stats.rooms_modified);
 	});
 });
