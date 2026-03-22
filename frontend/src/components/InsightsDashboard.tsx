@@ -18,6 +18,7 @@ import {
 	ZAxis,
 } from "recharts";
 import type { DepartmentInsight, FacilityRoomTypeInsight } from "../types";
+import { displayRoomTypeLabel } from "../utils/roomTypeLabels";
 
 type Props = {
 	deptRows: DepartmentInsight[];
@@ -59,7 +60,7 @@ export function InsightsDashboard({ deptRows, facilityRows, loading, error }: Pr
 	const pieData = useMemo(
 		() =>
 			facilityRows.map((row) => ({
-				name: row.roomType,
+				name: displayRoomTypeLabel(row.roomType),
 				rooms: row.rooms,
 				seats: row.seats,
 			})),
@@ -108,10 +109,17 @@ export function InsightsDashboard({ deptRows, facilityRows, loading, error }: Pr
 
 							<div className="chartWrap">
 								<ResponsiveContainer width="100%" height={320}>
-									<BarChart data={deptSummary}>
+									<BarChart data={deptSummary} margin={{ top: 8, right: 8, left: 8, bottom: 28 }}>
 										<CartesianGrid strokeDasharray="3 3" />
-										<XAxis dataKey="dept" />
-										<YAxis />
+										<XAxis dataKey="dept" label={{ value: "Department", position: "insideBottom", offset: -18 }} />
+										<YAxis
+											label={{
+												value: "Students (pass + fail + audit)",
+												angle: -90,
+												position: "insideLeft",
+												style: { textAnchor: "middle" },
+											}}
+										/>
 										<Tooltip
 											formatter={(value: number) => [Number(value).toLocaleString(), "Students"]}
 										/>
@@ -149,10 +157,27 @@ export function InsightsDashboard({ deptRows, facilityRows, loading, error }: Pr
 
 							<div className="chartWrap">
 								<ResponsiveContainer width="100%" height={320}>
-									<ScatterChart>
+									<ScatterChart margin={{ top: 8, right: 8, left: 8, bottom: 28 }}>
 										<CartesianGrid strokeDasharray="3 3" />
-										<XAxis type="number" dataKey="avgGrade" name="Average grade" unit="%" />
-										<YAxis type="number" dataKey="failRate" name="Failure rate" unit="%" />
+										<XAxis
+											type="number"
+											dataKey="avgGrade"
+											name="Average grade"
+											unit="%"
+											label={{ value: "Avg grade (%)", position: "insideBottom", offset: -18 }}
+										/>
+										<YAxis
+											type="number"
+											dataKey="failRate"
+											name="Failure rate"
+											unit="%"
+											label={{
+												value: "Fail rate (%)",
+												angle: -90,
+												position: "insideLeft",
+												style: { textAnchor: "middle" },
+											}}
+										/>
 										<ZAxis type="number" dataKey="size" range={[80, 500]} />
 										<Tooltip
 											cursor={{ strokeDasharray: "3 3" }}
@@ -184,17 +209,19 @@ export function InsightsDashboard({ deptRows, facilityRows, loading, error }: Pr
 
 						{facilityRows.length === 0 ? (
 							<div className="empty">
-								No facilities rows in the backend yet. Upload a facilities dataset (e.g.{" "}
-								<code>campus.zip</code>) to populate this chart.
+								No facilities data returned from the API yet. When the server has processed a
+								facilities dataset, this chart fills automatically—no extra UI steps are required
+								for viewers.
 							</div>
 						) : (
 							<div className="chartWrap">
 								<ResponsiveContainer width="100%" height={340}>
-									<PieChart>
+									<PieChart margin={{ top: 8, right: 8, bottom: 8, left: 8 }}>
 										<Pie
 											data={pieData}
 											dataKey="seats"
 											nameKey="name"
+											name="Seat share by room type"
 											cx="50%"
 											cy="50%"
 											innerRadius={70}

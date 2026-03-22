@@ -24,7 +24,14 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 	await fs.mkdir(datadir, { recursive: true });
 
-	const upload = multer({ storage: multer.memoryStorage() });
+	const upload = multer({
+		storage: multer.memoryStorage(),
+		limits: { fileSize: 64 * 1024 * 1024 },
+	});
+	const datasetUpload = upload.fields([
+		{ name: "archive", maxCount: 1 },
+		{ name: "file", maxCount: 1 },
+	]);
 
 	app.use(express.static("frontend/public"));
 	app.use(express.json());
@@ -214,6 +221,45 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		stats: CourseOfferingsUploadStats | FacilitiesUploadStats;
 	};
 
+	/** Coerce persisted stats to numbers; GET responses must not mix course vs facilities stat keys. */
+	function statNum(v: unknown): number {
+		const n = typeof v === "number" ? v : Number(v);
+		return Number.isFinite(n) ? n : 0;
+	}
+
+	function courseOfferingsStatsForApi(stats: unknown): CourseOfferingsUploadStats {
+		const s = stats && typeof stats === "object" && !Array.isArray(stats) ? (stats as Record<string, unknown>) : {};
+		return {
+			files_total: statNum(s.files_total),
+			files_processed: statNum(s.files_processed),
+			files_skipped: statNum(s.files_skipped),
+			courses_seen: statNum(s.courses_seen),
+			courses_added: statNum(s.courses_added),
+			courses_modified: statNum(s.courses_modified),
+			sections_seen: statNum(s.sections_seen),
+			sections_added: statNum(s.sections_added),
+			sections_modified: statNum(s.sections_modified),
+		};
+	}
+
+	function facilitiesStatsForApi(stats: unknown): FacilitiesUploadStats {
+		const s = stats && typeof stats === "object" && !Array.isArray(stats) ? (stats as Record<string, unknown>) : {};
+		return {
+			buildings_total: statNum(s.buildings_total),
+			buildings_processed: statNum(s.buildings_processed),
+			buildings_skipped: statNum(s.buildings_skipped),
+			buildings_seen: statNum(s.buildings_seen),
+			buildings_added: statNum(s.buildings_added),
+			buildings_modified: statNum(s.buildings_modified),
+			rooms_total: statNum(s.rooms_total),
+			rooms_processed: statNum(s.rooms_processed),
+			rooms_skipped: statNum(s.rooms_skipped),
+			rooms_seen: statNum(s.rooms_seen),
+			rooms_added: statNum(s.rooms_added),
+			rooms_modified: statNum(s.rooms_modified),
+		};
+	}
+
 	const DATASET_FILE = `${datadir}/datasets.json`;
 
 	async function readDatasets(): Promise<Record<string, DatasetRecord>> {
@@ -231,6 +277,28 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 	async function writeDatasets(all: Record<string, DatasetRecord>): Promise<void> {
 		await fs.writeFile(DATASET_FILE, JSON.stringify(all, null, 2), "utf-8");
+	}
+
+	function normalizeMultipartText(raw: unknown): string | undefined {
+		if (raw === undefined || raw === null) {
+			return undefined;
+		}
+		if (Array.isArray(raw)) {
+			const first = raw[0];
+			return typeof first === "string" ? first.trim().toLowerCase() : undefined;
+		}
+		if (typeof raw === "string") {
+			return raw.trim().toLowerCase();
+		}
+		return undefined;
+	}
+
+	function uploadedDatasetFile(req: express.Request): Express.Multer.File | undefined {
+		const bag = req.files as Record<string, Express.Multer.File[]> | undefined;
+		if (!bag) {
+			return undefined;
+		}
+		return bag.archive?.[0] ?? bag.file?.[0];
 	}
 
 	function newDatasetId(): string {
@@ -1593,22 +1661,20 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 	async function handlePostDataset(req: express.Request, res: express.Response): Promise<void> {
 		try {
-			console.log("[UPLOAD] filename:", req.file?.originalname);
-			console.log("[UPLOAD] kind:", req.body?.kind);
-
 			const fields: Record<string, string> = {};
-			const kindRaw = req.body?.kind;
-			const archiveBuffer = req.file?.buffer as Buffer | undefined;
+			const kindNorm = normalizeMultipartText(req.body?.kind);
+			const uploaded = uploadedDatasetFile(req);
+			const archiveBuffer = uploaded?.buffer as Buffer | undefined;
 
-			if (kindRaw === undefined) {
+			if (kindNorm === undefined) {
 				fields.kind = "required but missing";
-			} else if (kindRaw !== "course_offerings" && kindRaw !== "facilities") {
+			} else if (kindNorm !== "course_offerings" && kindNorm !== "facilities") {
 				fields.kind = "expected to be course_offerings or facilities";
 			}
 
-			if (!req.file) {
+			if (!uploaded) {
 				fields.archive = "required but missing";
-			} else if (!req.file.buffer || req.file.size === 0) {
+			} else if (!uploaded.buffer || uploaded.size === 0) {
 				fields.archive = "expected non-empty file";
 			}
 
@@ -1617,7 +1683,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 				return;
 			}
 
-			const kind = kindRaw as "course_offerings" | "facilities";
+			const kind = kindNorm as "course_offerings" | "facilities";
 			const id = newDatasetId();
 			const all = await readDatasets();
 
@@ -1689,11 +1755,16 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			return;
 		}
 
+		const statsOut =
+			rec.kind === "course_offerings"
+				? courseOfferingsStatsForApi(rec.stats)
+				: facilitiesStatsForApi(rec.stats);
+
 		res.status(200).json({
 			id: rec.id,
 			status: rec.status,
 			kind: rec.kind,
-			stats: rec.stats,
+			stats: statsOut,
 			message: rec.message,
 		});
 	}
@@ -1714,11 +1785,11 @@ export async function createApp(config: AppConfig): Promise<Application> {
 	}
 
 	app.get("/api/v1/datasets", handleListDatasets);
-	app.post("/api/v1/datasets", upload.single("archive"), handlePostDataset);
+	app.post("/api/v1/datasets", datasetUpload, handlePostDataset);
 	app.get("/api/v1/datasets/:id", handleGetDataset);
 
 	app.get("/api/v2/datasets", handleListDatasets);
-	app.post("/api/v2/datasets", upload.single("archive"), handlePostDataset);
+	app.post("/api/v2/datasets", datasetUpload, handlePostDataset);
 	app.get("/api/v2/datasets/:id", handleGetDataset);
 
 	app.post("/api/v1/search", async (req, res) => {
@@ -2028,8 +2099,16 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			results = results.slice().sort((a: any, b: any) => {
 				const av = a[k];
 				const bv = b[k];
-				if (typeof av === "number" && typeof bv === "number") return av - bv;
-				return String(av).localeCompare(String(bv));
+				if (typeof av === "number" && typeof bv === "number") {
+					if (av < bv) return -1;
+					if (av > bv) return 1;
+					return 0;
+				}
+				const as = String(av);
+				const bs = String(bv);
+				if (as < bs) return -1;
+				if (as > bs) return 1;
+				return 0;
 			});
 		}
 
