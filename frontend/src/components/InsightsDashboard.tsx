@@ -18,6 +18,7 @@ import {
 	ZAxis,
 } from "recharts";
 import type { DepartmentInsight, FacilityRoomTypeInsight } from "../types";
+import { displayRoomTypeLabel } from "../utils/roomTypeLabels";
 
 type Props = {
 	deptRows: DepartmentInsight[];
@@ -59,7 +60,7 @@ export function InsightsDashboard({ deptRows, facilityRows, loading, error }: Pr
 	const pieData = useMemo(
 		() =>
 			facilityRows.map((row) => ({
-				name: row.roomType,
+				name: displayRoomTypeLabel(row.roomType),
 				rooms: row.rooms,
 				seats: row.seats,
 			})),
