@@ -116,6 +116,11 @@ code { background: #f2f2f2; padding: 2px 6px; border-radius: 6px; }
 	height: 320px;
 }
 
+/* Let hover hit the scatter symbols under department labels */
+.scatterDeptChart .recharts-label-list {
+	pointer-events: none;
+}
+
 .rangeControl {
 	display: grid;
 	gap: 6px;
