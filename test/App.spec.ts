@@ -1828,6 +1828,20 @@ describe("REST API v1", function () {
 		});
 	});
 
+	it("POST /api/v2/datasets accepts upload using file field and case-insensitive kind", async () => {
+		const zip = await makeValidCourseZip();
+
+		const postRes = await request(app)
+			.post("/api/v2/datasets")
+			.field("kind", "Course_Offerings ")
+			.attach("file", zip, "courses.zip");
+
+		expect(postRes).to.have.property("status", ACCEPTED);
+		expect(postRes.body).to.have.property("status", "processing");
+		expect(postRes.body).to.have.property("kind", "course_offerings");
+		expect(postRes.body).to.have.property("id").that.is.a("string");
+	});
+
 	it("GET /api/v2/datasets/:id returns 404 for unknown dataset", async () => {
 		const res = await request(app).get("/api/v2/datasets/not-a-real-id");
 
