@@ -1607,10 +1607,30 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 		const columnsRaw = options.COLUMNS;
 		const orderRaw = options.ORDER;
+		const limitRaw = options.LIMIT;
+		const offsetRaw = options.OFFSET;
 
 		if (columnsRaw === undefined) throw new Error("Missing COLUMNS");
 		if (!Array.isArray(columnsRaw) || columnsRaw.length === 0 || columnsRaw.some((c) => typeof c !== "string")) {
 			throw new Error("Missing COLUMNS");
+		}
+
+		const hasExplicitLimit = limitRaw !== undefined;
+		let limitNum = RESULT_LIMIT;
+		let offsetNum = 0;
+
+		if (limitRaw !== undefined) {
+			if (typeof limitRaw !== "number" || !Number.isInteger(limitRaw) || limitRaw < 1 || limitRaw > RESULT_LIMIT) {
+				throw new Error("LIMIT must be an integer between 1 and 5000");
+			}
+			limitNum = limitRaw;
+		}
+
+		if (offsetRaw !== undefined) {
+			if (typeof offsetRaw !== "number" || !Number.isInteger(offsetRaw) || offsetRaw < 0) {
+				throw new Error("OFFSET must be an integer >= 0");
+			}
+			offsetNum = offsetRaw;
 		}
 
 		const filterValidated = validateFilterObjectForKind(where, kind);
@@ -1639,7 +1659,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			transformationPlan === null ? null : (transformationPlan as TransformationPlan)
 		);
 
-		if (transformedRows.length > RESULT_LIMIT) {
+		if (!hasExplicitLimit && transformedRows.length > RESULT_LIMIT) {
 			const err: any = new Error("Query would return more than 5000 results");
 			err.status = 413;
 			err.limit = RESULT_LIMIT;
@@ -1647,7 +1667,8 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		}
 
 		const sortedRows = sortRows(transformedRows, orderPlan === null ? null : (orderPlan as OrderPlan));
-		return projectRows(sortedRows, columnsRaw);
+		const pagedRows = sortedRows.slice(offsetNum, offsetNum + limitNum);
+		return projectRows(pagedRows, columnsRaw);
 	}
 
 	async function handlePostDataset(req: express.Request, res: express.Response): Promise<void> {
