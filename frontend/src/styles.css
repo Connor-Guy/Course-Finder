@@ -42,8 +42,35 @@ body { margin: 0; background: #fafafa; }
 .resultsHeader { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
 
 .tableWrap { position: relative; }
+
+/* Scroll body only; header stays visible (sticky) inside the scroll region */
+.tableScroll {
+	min-height: 140px;
+	max-height: min(65vh, 720px);
+	overflow: auto;
+	border: 1px solid #eee;
+	border-radius: 10px;
+	-webkit-overflow-scrolling: touch;
+}
+
+.tableScroll .table {
+	margin: 0;
+}
+
 .table { width: 100%; border-collapse: collapse; }
 .table th, .table td { border-bottom: 1px solid #eee; padding: 10px 8px; text-align: left; vertical-align: top; }
+
+.tableScroll .table thead th {
+	position: sticky;
+	top: 0;
+	z-index: 2;
+	background: #fff;
+	box-shadow: 0 1px 0 #eee;
+}
+
+.tableScroll .table thead .thBtn {
+	background: #fff;
+}
 .titleCell { max-width: 420px; }
 .thBtn { width: 100%; text-align: left; border: none; background: transparent; padding: 0; cursor: pointer; font-weight: 700; }
 .thBtn .arrow { margin-left: 6px; color: #666; font-weight: 700; }

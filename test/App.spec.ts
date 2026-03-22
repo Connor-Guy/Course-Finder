@@ -2640,7 +2640,7 @@ describe("REST API v1", function () {
 				type: "expected a string",
 				furniture: "expected a string",
 				href: "expected a string",
-				seats: "expected a number >= 0",
+				seats: "expected an integer >= 0",
 			},
 		});
 	});
@@ -2847,6 +2847,51 @@ describe("REST API v1", function () {
 			message: "Query would return more than 5000 results",
 			limit: 5000,
 		});
+	});
+
+	it("POST /api/v2/search should accept OPTIONS.LIMIT to cap large course result sets", async function () {
+		this.timeout(20000);
+
+		await seedCourse("cpsc210", "Software Construction", "CPSC", "210");
+
+		const writes: Array<Promise<any>> = [];
+		for (let i = 0; i < 5001; i++) {
+			writes.push(
+				fs.writeFile(
+					`${datadir}/cpsc210.s${i}.json`,
+					JSON.stringify({
+						id: `s${i}`,
+						instructor: `inst${i}`,
+						year: 2024,
+						avg: i,
+						pass: 1,
+						fail: 0,
+						audit: 0,
+						links: {
+							self: `/api/v1/courses/cpsc210/sections/s${i}`,
+							course: "/api/v1/courses/cpsc210",
+						},
+					})
+				)
+			);
+		}
+		await Promise.all(writes);
+
+		const res = await request(app)
+			.post("/api/v2/search")
+			.send({
+				kind: "course_offerings",
+				query: {
+					WHERE: {},
+					OPTIONS: {
+						COLUMNS: ["instructor"],
+						LIMIT: 5000,
+					},
+				},
+			});
+
+		expect(res).to.have.property("status", OK);
+		expect(res.body).to.be.an("array").with.length(5000);
 	});
 
 	it("POST /api/v2/datasets accepts a facilities dataset and eventually completes", async function () {
