@@ -417,7 +417,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 	function offeringYearForCourseTitle(offering: CourseOfferingInput): number {
 		if (offering.Section === "overall") {
-			return 1900;
+			return Number.POSITIVE_INFINITY;
 		}
 		const year = toFiniteNumber(offering.Year);
 		return year ?? Number.NEGATIVE_INFINITY;
@@ -488,7 +488,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 		for (const offering of offerings) {
 			seenCourseIds.add(`${offering.Subject}${offering.Course}`);
-			seenSectionIds.add(offering.id);
+			seenSectionIds.add(`${offering.Subject}${offering.Course}.${offering.id}`);
 		}
 
 		rec.stats.courses_seen = seenCourseIds.size;
@@ -594,7 +594,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		await save();
 	}
 
-	async function 	processFacilitiesZip(datasetId: string, zipBuffer: Buffer): Promise<void> {
+	async function processFacilitiesZip(datasetId: string, zipBuffer: Buffer): Promise<void> {
 		const parse5 = await import("parse5");
 
 		const all = await readDatasets();
@@ -1729,19 +1729,19 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			};
 			await writeDatasets(all);
 
-			const buffer = archiveBuffer as Buffer;
-			if (kind === "course_offerings") {
-				await processCourseOfferingsZip(id, buffer);
-			} else {
-				await processFacilitiesZip(id, buffer);
-			}
-
 			res.status(202).json({
 				id,
 				status: "processing",
 				kind,
 				message: "Dataset accepted for processing",
 			});
+
+			const buffer = archiveBuffer as Buffer;
+			if (kind === "course_offerings") {
+				void processCourseOfferingsZip(id, buffer);
+			} else {
+				void processFacilitiesZip(id, buffer);
+			}
 		} catch (err: any) {
 			res.status(500).json({
 				error: "Internal server error",
