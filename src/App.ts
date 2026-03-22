@@ -202,13 +202,11 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		buildings_total: number;
 		buildings_processed: number;
 		buildings_skipped: number;
-		buildings_seen: number;
 		buildings_added: number;
 		buildings_modified: number;
 		rooms_total: number;
 		rooms_processed: number;
 		rooms_skipped: number;
-		rooms_seen: number;
 		rooms_added: number;
 		rooms_modified: number;
 	};
@@ -248,13 +246,11 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			buildings_total: statNum(s.buildings_total),
 			buildings_processed: statNum(s.buildings_processed),
 			buildings_skipped: statNum(s.buildings_skipped),
-			buildings_seen: statNum(s.buildings_seen),
 			buildings_added: statNum(s.buildings_added),
 			buildings_modified: statNum(s.buildings_modified),
 			rooms_total: statNum(s.rooms_total),
 			rooms_processed: statNum(s.rooms_processed),
 			rooms_skipped: statNum(s.rooms_skipped),
-			rooms_seen: statNum(s.rooms_seen),
 			rooms_added: statNum(s.rooms_added),
 			rooms_modified: statNum(s.rooms_modified),
 		};
@@ -595,7 +591,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		await save();
 	}
 
-	async function processFacilitiesZip(datasetId: string, zipBuffer: Buffer): Promise<void> {
+	async function 	processFacilitiesZip(datasetId: string, zipBuffer: Buffer): Promise<void> {
 		const parse5 = await import("parse5");
 
 		const all = await readDatasets();
@@ -835,7 +831,6 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		}
 
 		rec.stats.buildings_total = parsedBuildings.length;
-		rec.stats.buildings_seen = new Set(parsedBuildings.map((b) => b.shortname)).size;
 
 		for (const building of parsedBuildings) {
 			const geo = await fetchGeoFromHttp(building.address);
@@ -996,8 +991,6 @@ export async function createApp(config: AppConfig): Promise<Application> {
 					href,
 				});
 			}
-
-			rec.stats.rooms_seen += parsedRooms.length;
 
 			for (const room of parsedRooms) {
 				const roomID = `${building.shortname}_${room.number}`;
@@ -1716,13 +1709,11 @@ export async function createApp(config: AppConfig): Promise<Application> {
 							buildings_total: 0,
 							buildings_processed: 0,
 							buildings_skipped: 0,
-							buildings_seen: 0,
 							buildings_added: 0,
 							buildings_modified: 0,
 							rooms_total: 0,
 							rooms_processed: 0,
 							rooms_skipped: 0,
-							rooms_seen: 0,
 							rooms_added: 0,
 							rooms_modified: 0,
 						};
