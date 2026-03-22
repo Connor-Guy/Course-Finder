@@ -313,6 +313,7 @@ describe("REST API v1", function () {
 		expect(res).to.have.property("status", ACCEPTED);
 		expect(res.body).to.have.property("id").that.is.a("string");
 		const id = res.body.id as string;
+		expect(res.headers.location).to.equal(`/api/v1/datasets/${encodeURIComponent(id)}`);
 
 		expect(res.body).to.include({
 			status: "processing",
@@ -1868,6 +1869,7 @@ describe("REST API v1", function () {
 		expect(postRes.body).to.have.property("status", "processing");
 		expect(postRes.body).to.have.property("kind", "course_offerings");
 		expect(postRes.body).to.have.property("id").that.is.a("string");
+		expect(postRes.headers.location).to.equal(`/api/v2/datasets/${encodeURIComponent(postRes.body.id)}`);
 
 		const dataset = await waitForDatasetCompletion(postRes.body.id, "v2");
 		expect(dataset).to.include({

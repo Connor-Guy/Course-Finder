@@ -453,163 +453,171 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			await writeDatasets(all);
 		};
 
-		let zip: JSZip;
 		try {
-			zip = await JSZip.loadAsync(zipBuffer);
+			let zip: JSZip;
+			try {
+				zip = await JSZip.loadAsync(zipBuffer);
+			} catch {
+				rec.status = "failed";
+				rec.message = "Data is not in a valid zip format";
+				await save();
+				return;
+			}
+
+			const courseFiles = Object.keys(zip.files).filter((name) => name.startsWith("courses/") && !zip.files[name].dir);
+
+			if (courseFiles.length === 0) {
+				rec.status = "failed";
+				rec.message = "Missing root courses directory";
+				await save();
+				return;
+			}
+
+			rec.stats.files_total = courseFiles.length;
+			const offerings: CourseOfferingInput[] = [];
+
+			for (const name of courseFiles) {
+				const text = await zip.files[name].async("string");
+
+				let parsed: any;
+				try {
+					parsed = JSON.parse(text);
+				} catch {
+					rec.stats.files_skipped += 1;
+					continue;
+				}
+
+				if (!Array.isArray(parsed?.result)) {
+					rec.stats.files_skipped += 1;
+					continue;
+				}
+
+				rec.stats.files_processed += 1;
+
+				for (const row of parsed.result) {
+					const parsedRow = parseCourseOfferingRow(row);
+					if (parsedRow) {
+						offerings.push(parsedRow);
+					}
+				}
+			}
+
+			const seenCourseIds = new Set<string>();
+			const seenSectionIds = new Set<string>();
+
+			for (const offering of offerings) {
+				seenCourseIds.add(`${offering.Subject}${offering.Course}`);
+				seenSectionIds.add(`${offering.Subject}${offering.Course}.${offering.id}`);
+			}
+
+			rec.stats.courses_seen = seenCourseIds.size;
+			rec.stats.sections_seen = seenSectionIds.size;
+
+			const latestOfferingByCourse = new Map<string, CourseOfferingInput>();
+
+			for (const offering of offerings) {
+				const courseId = `${offering.Subject}${offering.Course}`;
+				const current = latestOfferingByCourse.get(courseId);
+
+				if (!current) {
+					latestOfferingByCourse.set(courseId, offering);
+					continue;
+				}
+
+				const currentYear = offeringYearForCourseTitle(current);
+				const nextYear = offeringYearForCourseTitle(offering);
+
+				if (nextYear >= currentYear) {
+					latestOfferingByCourse.set(courseId, offering);
+				}
+			}
+
+			for (const [courseId, offering] of latestOfferingByCourse.entries()) {
+				const coursePath = `${datadir}/${courseId}.json`;
+
+				const nextCourse = {
+					id: courseId,
+					code: offering.Course,
+					title: offering.Title,
+					dept: offering.Subject,
+					links: {
+						self: `/api/v1/courses/${courseId}`,
+						sections: `/api/v1/courses/${courseId}/sections`,
+					},
+				};
+
+				const existing = await readJsonIfExists<any>(coursePath);
+
+				if (!existing) {
+					await fs.writeFile(coursePath, JSON.stringify(nextCourse, null, 2), "utf-8");
+					rec.stats.courses_added += 1;
+				} else {
+					const changed =
+						existing.code !== nextCourse.code ||
+						existing.title !== nextCourse.title ||
+						existing.dept !== nextCourse.dept;
+
+					if (changed) {
+						await fs.writeFile(coursePath, JSON.stringify(nextCourse, null, 2), "utf-8");
+						rec.stats.courses_modified += 1;
+					}
+				}
+			}
+
+			for (const offering of offerings) {
+				const courseId = `${offering.Subject}${offering.Course}`;
+				const sectionId = offering.id;
+
+				const yearNum = offering.Section === "overall" ? 1900 : toFiniteNumber(offering.Year);
+				if (yearNum === null) {
+					continue;
+				}
+
+				const sectionPath = `${datadir}/${courseId}.${sectionId}.json`;
+
+				const nextSection = {
+					id: sectionId,
+					instructor: offering.Professor,
+					year: yearNum,
+					avg: offering.Avg,
+					pass: offering.Pass,
+					fail: offering.Fail,
+					audit: offering.Audit,
+					links: {
+						self: `/api/v1/courses/${courseId}/sections/${sectionId}`,
+						course: `/api/v1/courses/${courseId}`,
+					},
+				};
+
+				const existing = await readJsonIfExists<any>(sectionPath);
+
+				if (!existing) {
+					await fs.writeFile(sectionPath, JSON.stringify(nextSection, null, 2), "utf-8");
+					rec.stats.sections_added += 1;
+				} else {
+					const changed =
+						existing.instructor !== nextSection.instructor ||
+						existing.year !== nextSection.year ||
+						existing.avg !== nextSection.avg ||
+						existing.pass !== nextSection.pass ||
+						existing.fail !== nextSection.fail ||
+						existing.audit !== nextSection.audit;
+
+					if (changed) {
+						await fs.writeFile(sectionPath, JSON.stringify(nextSection, null, 2), "utf-8");
+						rec.stats.sections_modified += 1;
+					}
+				}
+			}
+
+			rec.status = "completed";
+			rec.message = "Dataset processing complete";
+			await save();
 		} catch {
 			rec.status = "failed";
-			rec.message = "Data is not in a valid zip format";
+			rec.message = "Dataset processing failed";
 			await save();
-			return;
 		}
-
-		const courseFiles = Object.keys(zip.files).filter((name) => name.startsWith("courses/") && !zip.files[name].dir);
-
-		if (courseFiles.length === 0) {
-			rec.status = "failed";
-			rec.message = "Missing root courses directory";
-			await save();
-			return;
-		}
-
-		rec.stats.files_total = courseFiles.length;
-		const offerings: CourseOfferingInput[] = [];
-
-		for (const name of courseFiles) {
-			const text = await zip.files[name].async("string");
-
-			let parsed: any;
-			try {
-				parsed = JSON.parse(text);
-			} catch {
-				rec.stats.files_skipped += 1;
-				continue;
-			}
-
-			if (!Array.isArray(parsed?.result)) {
-				rec.stats.files_skipped += 1;
-				continue;
-			}
-
-			rec.stats.files_processed += 1;
-
-			for (const row of parsed.result) {
-				const parsedRow = parseCourseOfferingRow(row);
-				if (parsedRow) {
-					offerings.push(parsedRow);
-				}
-			}
-		}
-
-		const seenCourseIds = new Set<string>();
-		const seenSectionIds = new Set<string>();
-
-		for (const offering of offerings) {
-			seenCourseIds.add(`${offering.Subject}${offering.Course}`);
-			seenSectionIds.add(`${offering.Subject}${offering.Course}.${offering.id}`);
-		}
-
-		rec.stats.courses_seen = seenCourseIds.size;
-		rec.stats.sections_seen = seenSectionIds.size;
-
-		const latestOfferingByCourse = new Map<string, CourseOfferingInput>();
-
-		for (const offering of offerings) {
-			const courseId = `${offering.Subject}${offering.Course}`;
-			const current = latestOfferingByCourse.get(courseId);
-
-			if (!current) {
-				latestOfferingByCourse.set(courseId, offering);
-				continue;
-			}
-
-			const currentYear = offeringYearForCourseTitle(current);
-			const nextYear = offeringYearForCourseTitle(offering);
-
-			if (nextYear >= currentYear) {
-				latestOfferingByCourse.set(courseId, offering);
-			}
-		}
-
-		for (const [courseId, offering] of latestOfferingByCourse.entries()) {
-			const coursePath = `${datadir}/${courseId}.json`;
-
-			const nextCourse = {
-				id: courseId,
-				code: offering.Course,
-				title: offering.Title,
-				dept: offering.Subject,
-				links: {
-					self: `/api/v1/courses/${courseId}`,
-					sections: `/api/v1/courses/${courseId}/sections`,
-				},
-			};
-
-			const existing = await readJsonIfExists<any>(coursePath);
-
-			if (!existing) {
-				await fs.writeFile(coursePath, JSON.stringify(nextCourse, null, 2), "utf-8");
-				rec.stats.courses_added += 1;
-			} else {
-				const changed =
-					existing.code !== nextCourse.code || existing.title !== nextCourse.title || existing.dept !== nextCourse.dept;
-
-				if (changed) {
-					await fs.writeFile(coursePath, JSON.stringify(nextCourse, null, 2), "utf-8");
-					rec.stats.courses_modified += 1;
-				}
-			}
-		}
-
-		for (const offering of offerings) {
-			const courseId = `${offering.Subject}${offering.Course}`;
-			const sectionId = offering.id;
-
-			const yearNum = offering.Section === "overall" ? 1900 : toFiniteNumber(offering.Year);
-			if (yearNum === null) {
-				continue;
-			}
-
-			const sectionPath = `${datadir}/${courseId}.${sectionId}.json`;
-
-			const nextSection = {
-				id: sectionId,
-				instructor: offering.Professor,
-				year: yearNum,
-				avg: offering.Avg,
-				pass: offering.Pass,
-				fail: offering.Fail,
-				audit: offering.Audit,
-				links: {
-					self: `/api/v1/courses/${courseId}/sections/${sectionId}`,
-					course: `/api/v1/courses/${courseId}`,
-				},
-			};
-
-			const existing = await readJsonIfExists<any>(sectionPath);
-
-			if (!existing) {
-				await fs.writeFile(sectionPath, JSON.stringify(nextSection, null, 2), "utf-8");
-				rec.stats.sections_added += 1;
-			} else {
-				const changed =
-					existing.instructor !== nextSection.instructor ||
-					existing.year !== nextSection.year ||
-					existing.avg !== nextSection.avg ||
-					existing.pass !== nextSection.pass ||
-					existing.fail !== nextSection.fail ||
-					existing.audit !== nextSection.audit;
-
-				if (changed) {
-					await fs.writeFile(sectionPath, JSON.stringify(nextSection, null, 2), "utf-8");
-					rec.stats.sections_modified += 1;
-				}
-			}
-		}
-
-		rec.status = "completed";
-		rec.message = "Dataset processing complete";
-		await save();
 	}
 
 	async function processFacilitiesZip(datasetId: string, zipBuffer: Buffer): Promise<void> {
@@ -677,359 +685,365 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		/** Zip entries may use "\\" (Windows); JSZip keeps them as-is, so normalize before matching. */
 		const normalizeZipEntryPath = (name: string): string => name.replace(/^\/+/, "").replace(/\\/g, "/");
 
-		let zip: JSZip;
 		try {
-			zip = await JSZip.loadAsync(zipBuffer);
-		} catch {
-			rec.status = "failed";
-			rec.message = "Data is not in a valid zip format";
-			await save();
-			return;
-		}
-
-		const allFileNames = Object.keys(zip.files).filter((name) => !zip.files[name].dir);
-
-		/** Spec: index.htm at the root of the archive only (not nested paths). */
-		const isRootIndexHtm = (name: string): boolean => {
-			const n = normalizeZipEntryPath(name).toLowerCase().replace(/^\.\//, "");
-			return n === "index.htm";
-		};
-
-		const rootIndexEntryName = allFileNames.find((name) => isRootIndexHtm(name));
-
-		if (rootIndexEntryName === undefined) {
-			rec.status = "failed";
-			rec.message = "Missing index.htm file";
-			await save();
-			return;
-		}
-
-		const indexFile = zip.files[rootIndexEntryName];
-		let indexContent: string;
-		try {
-			indexContent = await indexFile.async("string");
-		} catch {
-			rec.status = "failed";
-			rec.message = "index.htm could not be parsed";
-			await save();
-			return;
-		}
-
-		let indexDoc: any;
-		try {
-			indexDoc = parse5.parse(indexContent);
-		} catch {
-			rec.status = "failed";
-			rec.message = "index.htm could not be parsed";
-			await save();
-			return;
-		}
-
-		const getRowCells = (row: any): any[] => [...findElementsByTag(row, "td"), ...findElementsByTag(row, "th")];
-
-		/** Spec: a table with class views-table in parsed index.htm. */
-		const viewsTables = findElementsByTag(indexDoc, "table").filter((t) => hasClass(t, "views-table"));
-		if (viewsTables.length === 0) {
-			rec.status = "failed";
-			rec.message = "No building table found in index.htm";
-			await save();
-			return;
-		}
-
-		/** Building rows: tr cells with title, building-code, and address fields (per course spec). */
-		let buildingRows: any[] = [];
-		for (const table of viewsTables) {
-			const rows = findElementsByTag(table, "tr");
-			const matchingRows = rows.filter((row) => {
-				const cells = getRowCells(row);
-				return (
-					cells.some((c) => hasClass(c, "views-field-title")) &&
-					cells.some((c) => hasClass(c, "views-field-field-building-code")) &&
-					cells.some((c) => hasClass(c, "views-field-field-building-address"))
-				);
-			});
-			if (matchingRows.length > 0) {
-				buildingRows = matchingRows;
-				break;
-			}
-		}
-
-		if (buildingRows.length === 0) {
-			rec.status = "failed";
-			rec.message = "No building table found in index.htm";
-			await save();
-			return;
-		}
-
-		/** Root index.htm → links resolve relative to zip root. */
-		const zipRoot = "";
-
-		type ParsedBuilding = {
-			shortname: string;
-			fullname: string;
-			address: string;
-			href: string;
-		};
-
-		type ParsedRoom = {
-			number: string;
-			seats: number;
-			furniture: string;
-			type: string;
-			href: string;
-		};
-
-		const parsedBuildings: ParsedBuilding[] = [];
-
-		for (const row of buildingRows) {
-			const cells = getRowCells(row);
-
-			/* Spec — building row: cells by class; skip row if any required cell or <a> is missing. */
-			const titleCell = cells.find((c) => hasClass(c, "views-field-title"));
-			const codeCell = cells.find((c) => hasClass(c, "views-field-field-building-code"));
-			const addressCell = cells.find((c) => hasClass(c, "views-field-field-building-address"));
-
-			if (!titleCell || !codeCell || !addressCell) {
-				rec.stats.buildings_skipped += 1;
-				continue;
+			let zip: JSZip;
+			try {
+				zip = await JSZip.loadAsync(zipBuffer);
+			} catch {
+				rec.status = "failed";
+				rec.message = "Data is not in a valid zip format";
+				await save();
+				return;
 			}
 
-			const titleLink = findElementsByTag(titleCell, "a")[0];
-			if (!titleLink) {
-				rec.stats.buildings_skipped += 1;
-				continue;
-			}
+			const allFileNames = Object.keys(zip.files).filter((name) => !zip.files[name].dir);
 
-			/* fullname: text of <a> in views-field-title; link: href on that <a>. */
-			const fullname = getTextContent(titleLink);
-			const href = getAttrValue(titleLink, "href");
-			/* shortname / address: text content of the code and address cells. */
-			const shortname = getTextContent(codeCell);
-			const address = getTextContent(addressCell);
-
-			if (!fullname || !shortname || !address || !href) {
-				rec.stats.buildings_skipped += 1;
-				continue;
-			}
-
-			const normalizedHref = normalizeZipPath(href, zipRoot);
-
-			parsedBuildings.push({
-				shortname,
-				fullname,
-				address,
-				href: normalizedHref,
-			});
-		}
-
-		rec.stats.buildings_total = parsedBuildings.length;
-
-		/*
-		 * Load resources (spec): buildings before rooms for each processed building.
-		 * Building id = shortname; name/address/lat/lon from index + geo; validate like PUT /api/v2/buildings/{id}.
-		 * Create if missing; else update only when name, address, lat, or lon differ.
-		 */
-		for (const building of parsedBuildings) {
-			/* Geolocation: skip entire building if no lat/lon */
-			const geo = await fetchGeoFromHttp(building.address);
-			if (!geo) {
-				rec.stats.buildings_skipped += 1;
-				continue;
-			}
-
-			const nextBuilding: BuildingRecord = {
-				id: building.shortname,
-				name: building.fullname,
-				address: building.address,
-				lat: geo.lat,
-				lon: geo.lon,
-				links: {
-					self: `/api/v2/buildings/${building.shortname}`,
-					rooms: `/api/v2/buildings/${building.shortname}/rooms`,
-				},
+			/** Spec: index.htm at the root of the archive only (not nested paths). */
+			const isRootIndexHtm = (name: string): boolean => {
+				const n = normalizeZipEntryPath(name).toLowerCase().replace(/^\.\//, "");
+				return n === "index.htm";
 			};
 
-			if (Object.keys(validateBuildingBody(nextBuilding)).length > 0) {
-				rec.stats.buildings_skipped += 1;
-				continue;
+			const rootIndexEntryName = allFileNames.find((name) => isRootIndexHtm(name));
+
+			if (rootIndexEntryName === undefined) {
+				rec.status = "failed";
+				rec.message = "Missing index.htm file";
+				await save();
+				return;
 			}
 
-			const existingBuilding = await readJsonIfExists<BuildingRecord>(buildingPath(building.shortname));
-
-			if (!existingBuilding) {
-				await fs.writeFile(buildingPath(building.shortname), JSON.stringify(nextBuilding, null, 2), "utf-8");
-				rec.stats.buildings_added += 1;
-			} else {
-				const changed =
-					existingBuilding.name !== nextBuilding.name ||
-					existingBuilding.address !== nextBuilding.address ||
-					existingBuilding.lat !== nextBuilding.lat ||
-					existingBuilding.lon !== nextBuilding.lon;
-
-				if (changed) {
-					await fs.writeFile(buildingPath(building.shortname), JSON.stringify(nextBuilding, null, 2), "utf-8");
-					rec.stats.buildings_modified += 1;
-				}
-			}
-
-			rec.stats.buildings_processed += 1;
-
-			/* Rooms only after building persisted; room id = shortname_number; validate like PUT .../rooms/{room} */
-
-			function findZipFile(zip: JSZip, path: string): JSZip.JSZipObject | undefined {
-				const cleaned = normalizeZipEntryPath(path);
-				return (
-					zip.files[cleaned] ??
-					zip.files[cleaned.replace(/\//g, "\\")] ??
-					Object.values(zip.files).find((f) => {
-						if (f.dir) return false;
-						const fn = normalizeZipEntryPath(f.name);
-						return fn === cleaned || fn.endsWith(`/${cleaned}`);
-					})
-				);
-			}
-
-			/* Linked HTML is relative to zip root (building.href from index.htm). If missing, unparseable, or no room table: skip rooms only; building stays valid. */
-			const buildingFile = findZipFile(zip, building.href);
-
-			if (!buildingFile) {
-				continue;
-			}
-
-			let roomContent: string;
+			const indexFile = zip.files[rootIndexEntryName];
+			let indexContent: string;
 			try {
-				roomContent = await buildingFile.async("string");
+				indexContent = await indexFile.async("string");
 			} catch {
-				continue;
+				rec.status = "failed";
+				rec.message = "index.htm could not be parsed";
+				await save();
+				return;
 			}
 
-			let roomDoc: any;
+			let indexDoc: any;
 			try {
-				roomDoc = parse5.parse(roomContent);
+				indexDoc = parse5.parse(indexContent);
 			} catch {
-				continue;
+				rec.status = "failed";
+				rec.message = "index.htm could not be parsed";
+				await save();
+				return;
 			}
 
-			const roomTables = findElementsByTag(roomDoc, "table").filter((t) => hasClass(t, "views-table"));
+			const getRowCells = (row: any): any[] => [...findElementsByTag(row, "td"), ...findElementsByTag(row, "th")];
 
-			let roomRows: any[] = [];
-			for (const table of roomTables) {
+			/** Spec: a table with class views-table in parsed index.htm. */
+			const viewsTables = findElementsByTag(indexDoc, "table").filter((t) => hasClass(t, "views-table"));
+			if (viewsTables.length === 0) {
+				rec.status = "failed";
+				rec.message = "No building table found in index.htm";
+				await save();
+				return;
+			}
+
+			/** Building rows: tr cells with title, building-code, and address fields (per course spec). */
+			let buildingRows: any[] = [];
+			for (const table of viewsTables) {
 				const rows = findElementsByTag(table, "tr");
 				const matchingRows = rows.filter((row) => {
-					const cells = findElementsByTag(row, "td");
+					const cells = getRowCells(row);
 					return (
-						cells.some((c) => hasClass(c, "views-field-field-room-number")) &&
-						cells.some((c) => hasClass(c, "views-field-field-room-capacity")) &&
-						cells.some((c) => hasClass(c, "views-field-field-room-furniture")) &&
-						cells.some((c) => hasClass(c, "views-field-field-room-type")) &&
-						cells.some((c) => hasClass(c, "views-field-nothing"))
+						cells.some((c) => hasClass(c, "views-field-title")) &&
+						cells.some((c) => hasClass(c, "views-field-field-building-code")) &&
+						cells.some((c) => hasClass(c, "views-field-field-building-address"))
 					);
 				});
-
 				if (matchingRows.length > 0) {
-					roomRows = matchingRows;
+					buildingRows = matchingRows;
 					break;
 				}
 			}
 
-			rec.stats.rooms_total += roomRows.length;
+			if (buildingRows.length === 0) {
+				rec.status = "failed";
+				rec.message = "No building table found in index.htm";
+				await save();
+				return;
+			}
 
-			const parsedRooms: ParsedRoom[] = [];
+			/** Root index.htm → links resolve relative to zip root. */
+			const zipRoot = "";
 
-			for (const row of roomRows) {
-				const cells = findElementsByTag(row, "td");
+			type ParsedBuilding = {
+				shortname: string;
+				fullname: string;
+				address: string;
+				href: string;
+			};
 
-				const numberCell = cells.find((c) => hasClass(c, "views-field-field-room-number"));
-				const seatsCell = cells.find((c) => hasClass(c, "views-field-field-room-capacity"));
-				const furnitureCell = cells.find((c) => hasClass(c, "views-field-field-room-furniture"));
-				const typeCell = cells.find((c) => hasClass(c, "views-field-field-room-type"));
-				const hrefCell = cells.find((c) => hasClass(c, "views-field-nothing"));
+			type ParsedRoom = {
+				number: string;
+				seats: number;
+				furniture: string;
+				type: string;
+				href: string;
+			};
 
-				if (!numberCell || !seatsCell || !furnitureCell || !typeCell || !hrefCell) {
-					rec.stats.rooms_skipped += 1;
+			const parsedBuildings: ParsedBuilding[] = [];
+
+			for (const row of buildingRows) {
+				const cells = getRowCells(row);
+
+				/* Spec — building row: cells by class; skip row if any required cell or <a> is missing. */
+				const titleCell = cells.find((c) => hasClass(c, "views-field-title"));
+				const codeCell = cells.find((c) => hasClass(c, "views-field-field-building-code"));
+				const addressCell = cells.find((c) => hasClass(c, "views-field-field-building-address"));
+
+				if (!titleCell || !codeCell || !addressCell) {
+					rec.stats.buildings_skipped += 1;
 					continue;
 				}
 
-				const numberLink = findElementsByTag(numberCell, "a")[0];
-				if (!numberLink) {
-					rec.stats.rooms_skipped += 1;
+				const titleLink = findElementsByTag(titleCell, "a")[0];
+				if (!titleLink) {
+					rec.stats.buildings_skipped += 1;
 					continue;
 				}
 
-				/* href: <a> in views-field-nothing; some rows use the number cell's <a> when the nothing-cell has no link */
-				const hrefLink = findElementsByTag(hrefCell, "a")[0] ?? numberLink;
-				const href = getAttrValue(hrefLink, "href");
+				/* fullname: text of <a> in views-field-title; link: href on that <a>. */
+				const fullname = getTextContent(titleLink);
+				const href = getAttrValue(titleLink, "href");
+				/* shortname / address: text content of the code and address cells. */
+				const shortname = getTextContent(codeCell);
+				const address = getTextContent(addressCell);
 
-				/* number: <a> in views-field-field-room-number */
-				const number = getTextContent(numberLink);
-				const seatsRaw = getTextContent(seatsCell);
-				const seats = Number(seatsRaw);
-				const furniture = getTextContent(furnitureCell);
-				const type = getTextContent(typeCell);
-
-				if (number.trim() === "" || !Number.isFinite(seats) || href === null || href.trim() === "") {
-					rec.stats.rooms_skipped += 1;
+				if (!fullname || !shortname || !address || !href) {
+					rec.stats.buildings_skipped += 1;
 					continue;
 				}
 
-				parsedRooms.push({
-					number,
-					seats,
-					furniture,
-					type,
-					href,
+				const normalizedHref = normalizeZipPath(href, zipRoot);
+
+				parsedBuildings.push({
+					shortname,
+					fullname,
+					address,
+					href: normalizedHref,
 				});
 			}
 
-			for (const room of parsedRooms) {
-				const roomID = `${building.shortname}_${room.number}`;
+			rec.stats.buildings_total = parsedBuildings.length;
 
-				const nextRoom: RoomRecord = {
-					id: roomID,
-					building: building.shortname,
-					number: room.number,
-					seats: room.seats,
-					type: room.type,
-					furniture: room.furniture,
-					href: room.href,
-					links: {
-						self: `/api/v2/buildings/${building.shortname}/rooms/${roomID}`,
-						building: `/api/v2/buildings/${building.shortname}`,
-					},
-				};
-
-				if (Object.keys(validateRoomBody(nextRoom, building.shortname)).length > 0) {
-					rec.stats.rooms_skipped += 1;
+			/*
+			 * Load resources (spec): buildings before rooms for each processed building.
+			 * Building id = shortname; name/address/lat/lon from index + geo; validate like PUT /api/v2/buildings/{id}.
+			 * Create if missing; else update only when name, address, lat, or lon differ.
+			 */
+			for (const building of parsedBuildings) {
+				/* Geolocation: skip entire building if no lat/lon */
+				const geo = await fetchGeoFromHttp(building.address);
+				if (!geo) {
+					rec.stats.buildings_skipped += 1;
 					continue;
 				}
 
-				const existingRoom = await readJsonIfExists<RoomRecord>(roomPath(building.shortname, roomID));
+				const nextBuilding: BuildingRecord = {
+					id: building.shortname,
+					name: building.fullname,
+					address: building.address,
+					lat: geo.lat,
+					lon: geo.lon,
+					links: {
+						self: `/api/v2/buildings/${building.shortname}`,
+						rooms: `/api/v2/buildings/${building.shortname}/rooms`,
+					},
+				};
 
-				if (!existingRoom) {
-					await fs.writeFile(roomPath(building.shortname, roomID), JSON.stringify(nextRoom, null, 2), "utf-8");
-					rec.stats.rooms_added += 1;
+				if (Object.keys(validateBuildingBody(nextBuilding)).length > 0) {
+					rec.stats.buildings_skipped += 1;
+					continue;
+				}
+
+				const existingBuilding = await readJsonIfExists<BuildingRecord>(buildingPath(building.shortname));
+
+				if (!existingBuilding) {
+					await fs.writeFile(buildingPath(building.shortname), JSON.stringify(nextBuilding, null, 2), "utf-8");
+					rec.stats.buildings_added += 1;
 				} else {
 					const changed =
-						existingRoom.building !== nextRoom.building ||
-						existingRoom.number !== nextRoom.number ||
-						existingRoom.seats !== nextRoom.seats ||
-						existingRoom.type !== nextRoom.type ||
-						existingRoom.furniture !== nextRoom.furniture ||
-						existingRoom.href !== nextRoom.href;
+						existingBuilding.name !== nextBuilding.name ||
+						existingBuilding.address !== nextBuilding.address ||
+						existingBuilding.lat !== nextBuilding.lat ||
+						existingBuilding.lon !== nextBuilding.lon;
 
 					if (changed) {
-						await fs.writeFile(roomPath(building.shortname, roomID), JSON.stringify(nextRoom, null, 2), "utf-8");
-						rec.stats.rooms_modified += 1;
+						await fs.writeFile(buildingPath(building.shortname), JSON.stringify(nextBuilding, null, 2), "utf-8");
+						rec.stats.buildings_modified += 1;
 					}
 				}
 
-				rec.stats.rooms_processed += 1;
-			}
-		}
+				rec.stats.buildings_processed += 1;
 
-		rec.status = "completed";
-		rec.message = "Dataset processing complete";
-		await save();
+				/* Rooms only after building persisted; room id = shortname_number; validate like PUT .../rooms/{room} */
+
+				function findZipFile(zip: JSZip, path: string): JSZip.JSZipObject | undefined {
+					const cleaned = normalizeZipEntryPath(path);
+					return (
+						zip.files[cleaned] ??
+						zip.files[cleaned.replace(/\//g, "\\")] ??
+						Object.values(zip.files).find((f) => {
+							if (f.dir) return false;
+							const fn = normalizeZipEntryPath(f.name);
+							return fn === cleaned || fn.endsWith(`/${cleaned}`);
+						})
+					);
+				}
+
+				/* Linked HTML is relative to zip root (building.href from index.htm). If missing, unparseable, or no room table: skip rooms only; building stays valid. */
+				const buildingFile = findZipFile(zip, building.href);
+
+				if (!buildingFile) {
+					continue;
+				}
+
+				let roomContent: string;
+				try {
+					roomContent = await buildingFile.async("string");
+				} catch {
+					continue;
+				}
+
+				let roomDoc: any;
+				try {
+					roomDoc = parse5.parse(roomContent);
+				} catch {
+					continue;
+				}
+
+				const roomTables = findElementsByTag(roomDoc, "table").filter((t) => hasClass(t, "views-table"));
+
+				let roomRows: any[] = [];
+				for (const table of roomTables) {
+					const rows = findElementsByTag(table, "tr");
+					const matchingRows = rows.filter((row) => {
+						const cells = findElementsByTag(row, "td");
+						return (
+							cells.some((c) => hasClass(c, "views-field-field-room-number")) &&
+							cells.some((c) => hasClass(c, "views-field-field-room-capacity")) &&
+							cells.some((c) => hasClass(c, "views-field-field-room-furniture")) &&
+							cells.some((c) => hasClass(c, "views-field-field-room-type")) &&
+							cells.some((c) => hasClass(c, "views-field-nothing"))
+						);
+					});
+
+					if (matchingRows.length > 0) {
+						roomRows = matchingRows;
+						break;
+					}
+				}
+
+				rec.stats.rooms_total += roomRows.length;
+
+				const parsedRooms: ParsedRoom[] = [];
+
+				for (const row of roomRows) {
+					const cells = findElementsByTag(row, "td");
+
+					const numberCell = cells.find((c) => hasClass(c, "views-field-field-room-number"));
+					const seatsCell = cells.find((c) => hasClass(c, "views-field-field-room-capacity"));
+					const furnitureCell = cells.find((c) => hasClass(c, "views-field-field-room-furniture"));
+					const typeCell = cells.find((c) => hasClass(c, "views-field-field-room-type"));
+					const hrefCell = cells.find((c) => hasClass(c, "views-field-nothing"));
+
+					if (!numberCell || !seatsCell || !furnitureCell || !typeCell || !hrefCell) {
+						rec.stats.rooms_skipped += 1;
+						continue;
+					}
+
+					const numberLink = findElementsByTag(numberCell, "a")[0];
+					if (!numberLink) {
+						rec.stats.rooms_skipped += 1;
+						continue;
+					}
+
+					/* href: <a> in views-field-nothing; some rows use the number cell's <a> when the nothing-cell has no link */
+					const hrefLink = findElementsByTag(hrefCell, "a")[0] ?? numberLink;
+					const href = getAttrValue(hrefLink, "href");
+
+					/* number: <a> in views-field-field-room-number */
+					const number = getTextContent(numberLink);
+					const seatsRaw = getTextContent(seatsCell);
+					const seats = Number(seatsRaw);
+					const furniture = getTextContent(furnitureCell);
+					const type = getTextContent(typeCell);
+
+					if (number.trim() === "" || !Number.isFinite(seats) || href === null || href.trim() === "") {
+						rec.stats.rooms_skipped += 1;
+						continue;
+					}
+
+					parsedRooms.push({
+						number,
+						seats,
+						furniture,
+						type,
+						href,
+					});
+				}
+
+				for (const room of parsedRooms) {
+					const roomID = `${building.shortname}_${room.number}`;
+
+					const nextRoom: RoomRecord = {
+						id: roomID,
+						building: building.shortname,
+						number: room.number,
+						seats: room.seats,
+						type: room.type,
+						furniture: room.furniture,
+						href: room.href,
+						links: {
+							self: `/api/v2/buildings/${building.shortname}/rooms/${roomID}`,
+							building: `/api/v2/buildings/${building.shortname}`,
+						},
+					};
+
+					if (Object.keys(validateRoomBody(nextRoom, building.shortname)).length > 0) {
+						rec.stats.rooms_skipped += 1;
+						continue;
+					}
+
+					const existingRoom = await readJsonIfExists<RoomRecord>(roomPath(building.shortname, roomID));
+
+					if (!existingRoom) {
+						await fs.writeFile(roomPath(building.shortname, roomID), JSON.stringify(nextRoom, null, 2), "utf-8");
+						rec.stats.rooms_added += 1;
+					} else {
+						const changed =
+							existingRoom.building !== nextRoom.building ||
+							existingRoom.number !== nextRoom.number ||
+							existingRoom.seats !== nextRoom.seats ||
+							existingRoom.type !== nextRoom.type ||
+							existingRoom.furniture !== nextRoom.furniture ||
+							existingRoom.href !== nextRoom.href;
+
+						if (changed) {
+							await fs.writeFile(roomPath(building.shortname, roomID), JSON.stringify(nextRoom, null, 2), "utf-8");
+							rec.stats.rooms_modified += 1;
+						}
+					}
+
+					rec.stats.rooms_processed += 1;
+				}
+			}
+
+			rec.status = "completed";
+			rec.message = "Dataset processing complete";
+			await save();
+		} catch {
+			rec.status = "failed";
+			rec.message = "Dataset processing failed";
+			await save();
+		}
 	}
 
 	type QueryKind = "course_offerings" | "facilities";
@@ -1713,12 +1727,19 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			};
 			await writeDatasets(all);
 
-			res.status(202).json({
-				id,
-				status: "processing",
-				kind,
-				message: "Dataset accepted for processing",
-			});
+			const datasetsLocationBase = String(req.originalUrl ?? req.url ?? "").startsWith("/api/v1")
+				? "/api/v1/datasets"
+				: "/api/v2/datasets";
+
+			res
+				.status(202)
+				.location(`${datasetsLocationBase}/${encodeURIComponent(id)}`)
+				.json({
+					id,
+					status: "processing",
+					kind,
+					message: "Dataset accepted for processing",
+				});
 
 			const buffer = archiveBuffer as Buffer;
 			if (kind === "course_offerings") {
