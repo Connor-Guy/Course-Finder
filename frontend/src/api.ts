@@ -118,6 +118,7 @@ export async function searchCourses(args: {
 			WHERE: buildWhere(filters),
 			OPTIONS: {
 				COLUMNS,
+				LIMIT: 5000,
 			},
 		},
 	};

@@ -170,7 +170,12 @@ export async function createApp(config: AppConfig): Promise<Application> {
 								resolve(null);
 								return;
 							}
-							if (typeof parsed?.lat === "number" && typeof parsed?.lon === "number") {
+							if (
+								typeof parsed?.lat === "number" &&
+								typeof parsed?.lon === "number" &&
+								Number.isFinite(parsed.lat) &&
+								Number.isFinite(parsed.lon)
+							) {
 								resolve({ lat: parsed.lat, lon: parsed.lon });
 								return;
 							}
@@ -316,9 +321,11 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 		if (body?.lat === undefined) fields.lat = "required but missing";
 		else if (typeof body.lat !== "number") fields.lat = "expected a number";
+		else if (!Number.isFinite(body.lat)) fields.lat = "expected a finite number";
 
 		if (body?.lon === undefined) fields.lon = "required but missing";
 		else if (typeof body.lon !== "number") fields.lon = "expected a number";
+		else if (!Number.isFinite(body.lon)) fields.lon = "expected a finite number";
 
 		return fields;
 	}
@@ -345,7 +352,9 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		else if (typeof body.href !== "string") fields.href = "expected a string";
 
 		if (body?.seats === undefined) fields.seats = "required but missing";
-		else if (typeof body.seats !== "number" || body.seats < 0) fields.seats = "expected a number >= 0";
+		else if (typeof body.seats !== "number" || !Number.isInteger(body.seats) || body.seats < 0) {
+			fields.seats = "expected an integer >= 0";
+		}
 
 		return fields;
 	}
@@ -373,11 +382,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 	function parseCourseOfferingRow(row: any): CourseOfferingInput | null {
 		const idRaw = row?.id;
 		const id =
-			typeof idRaw === "string"
-				? idRaw
-				: typeof idRaw === "number" && Number.isFinite(idRaw)
-					? String(idRaw)
-					: null;
+			typeof idRaw === "string" ? idRaw : typeof idRaw === "number" && Number.isFinite(idRaw) ? String(idRaw) : null;
 
 		const yearRaw = row?.Year;
 		const year =
@@ -450,9 +455,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			return;
 		}
 
-		const courseFiles = Object.keys(zip.files).filter(
-			(name) => name.startsWith("courses/") && !zip.files[name].dir
-		);
+		const courseFiles = Object.keys(zip.files).filter((name) => name.startsWith("courses/") && !zip.files[name].dir);
 
 		if (courseFiles.length === 0) {
 			rec.status = "failed";
@@ -602,7 +605,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 	}
 
 	async function processFacilitiesZip(datasetId: string, zipBuffer: Buffer): Promise<void> {
-		const parse5 = await import("parse5");
+		const { parse: parseHtml } = await import("parse5");
 
 		const all = await readDatasets();
 		const rec = all[datasetId] as DatasetRecord & { kind: "facilities"; stats: FacilitiesUploadStats };
@@ -666,6 +669,13 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		/** Zip entries may use "\\" (Windows); JSZip keeps them as-is, so normalize before matching. */
 		const normalizeZipEntryPath = (name: string): string => name.replace(/^\/+/, "").replace(/\\/g, "/");
 
+		const parseNonNegativeInt = (raw: string): number | null => {
+			const t = raw.trim();
+			if (t === "" || !/^\d+$/.test(t)) return null;
+			const n = Number.parseInt(t, 10);
+			return n >= 0 && Number.isFinite(n) ? n : null;
+		};
+
 		let zip: JSZip;
 		try {
 			zip = await JSZip.loadAsync(zipBuffer);
@@ -678,92 +688,49 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 		const allFileNames = Object.keys(zip.files).filter((name) => !zip.files[name].dir);
 
-		console.log("\n[DEBUG] ===== ZIP CONTENTS =====");
-		console.log("[DEBUG] ZIP FILE COUNT:", allFileNames.length);
-		console.log("[DEBUG] FIRST 20 FILES:", allFileNames.slice(0, 20));
+		const pickIndexHtmPath = (): string | null => {
+			const lower = (n: string) => normalizeZipEntryPath(n).toLowerCase();
+			const root = allFileNames.find((n) => lower(n) === "index.htm");
+			if (root) return root;
+			const nested = allFileNames.filter((n) => lower(n).endsWith("/index.htm"));
+			if (nested.length === 0) return null;
+			nested.sort((a, b) => lower(a).length - lower(b).length);
+			return nested[0] ?? null;
+		};
 
-		const indexCandidates = allFileNames.filter((name) => {
-			const normalized = normalizeZipEntryPath(name).toLowerCase();
-			return (
-				normalized === "index.htm" ||
-				normalized.endsWith("/index.htm") ||
-				normalized === "index.html" ||
-				normalized.endsWith("/index.html")
-			);
-		});
-
-		console.log("[DEBUG] INDEX CANDIDATES:", indexCandidates);
-
-		console.log("INDEX CANDIDATES:", indexCandidates);
-
-		if (indexCandidates.length === 0) {
+		const indexPath = pickIndexHtmPath();
+		if (!indexPath) {
 			rec.status = "failed";
 			rec.message = "Missing index.htm file";
 			await save();
 			return;
 		}
 
-		const sortIndexCandidates = (candidates: string[]): string[] =>
-			candidates.slice().sort((a, b) => {
-				const na = normalizeZipEntryPath(a).toLowerCase();
-				const nb = normalizeZipEntryPath(b).toLowerCase();
-				const isRoot = (n: string) => n === "index.htm" || n === "index.html";
-				if (isRoot(na) !== isRoot(nb)) return isRoot(na) ? -1 : 1;
-				const bc = (n: string) => (n.includes("buildings-and-classrooms") ? 0 : 1);
-				if (bc(na) !== bc(nb)) return bc(na) - bc(nb);
-				return na.length - nb.length;
-			});
-
-		const getRowCells = (row: any): any[] => [
-			...findElementsByTag(row, "td"),
-			...findElementsByTag(row, "th"),
-		];
-
-		const findBuildingRowsInDoc = (doc: any): any[] => {
-			const tables = findElementsByTag(doc, "table").filter((t) => hasClass(t, "views-table"));
-			for (const table of tables) {
-				const rows = findElementsByTag(table, "tr");
-				const matchingRows = rows.filter((row) => {
-					const cells = getRowCells(row);
-					return (
-						cells.some((c) => hasClass(c, "views-field-title")) &&
-						cells.some((c) => hasClass(c, "views-field-field-building-code")) &&
-						cells.some((c) => hasClass(c, "views-field-field-building-address"))
-					);
-				});
-				if (matchingRows.length > 0) {
-					return matchingRows;
-				}
-			}
-			return [];
-		};
-
-		let indexPath: string | null = null;
-		let buildingRows: any[] = [];
-
-		for (const cand of sortIndexCandidates(indexCandidates)) {
-			const file = zip.files[cand];
-			let content: string;
-			try {
-				content = await file.async("string");
-			} catch {
-				continue;
-			}
-			let doc: any;
-			try {
-				doc = parse5.parse(content);
-			} catch {
-				continue;
-			}
-			const rows = findBuildingRowsInDoc(doc);
-			if (rows.length > 0) {
-				indexPath = cand;
-				buildingRows = rows;
-				break;
-			}
+		const indexFile = zip.files[indexPath];
+		let indexContent: string;
+		try {
+			indexContent = await indexFile.async("string");
+		} catch {
+			rec.status = "failed";
+			rec.message = "Missing index.htm file";
+			await save();
+			return;
 		}
 
-		if (!indexPath || buildingRows.length === 0) {
+		let indexDoc: any;
+		try {
+			indexDoc = parseHtml(indexContent);
+		} catch {
+			rec.status = "failed";
+			rec.message = "index.htm could not be parsed";
+			await save();
+			return;
+		}
+
+		const getRowCells = (row: any): any[] => [...findElementsByTag(row, "td"), ...findElementsByTag(row, "th")];
+
+		const firstViewsTable = findElementsByTag(indexDoc, "table").find((t) => hasClass(t, "views-table"));
+		if (!firstViewsTable) {
 			rec.status = "failed";
 			rec.message = "No building table found in index.htm";
 			await save();
@@ -775,12 +742,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		let zipRoot = "";
 		if (normLower.endsWith("/index.htm")) {
 			zipRoot = normIndexPath.slice(0, -"index.htm".length);
-		} else if (normLower.endsWith("/index.html")) {
-			zipRoot = normIndexPath.slice(0, -"index.html".length);
 		}
-
-		console.log("[DEBUG] USING indexPath:", indexPath);
-		console.log("[DEBUG] zipRoot:", zipRoot || "<root>");
 
 		type ParsedBuilding = {
 			shortname: string;
@@ -798,8 +760,9 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		};
 
 		const parsedBuildings: ParsedBuilding[] = [];
+		const buildingTableRows = findElementsByTag(firstViewsTable, "tr");
 
-		for (const row of buildingRows) {
+		for (const row of buildingTableRows) {
 			const cells = getRowCells(row);
 
 			const titleCell = cells.find((c) => hasClass(c, "views-field-title"));
@@ -829,12 +792,6 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 			const normalizedHref = normalizeZipPath(href, zipRoot);
 
-			console.log("[DEBUG] BUILDING PARSED:", {
-				shortname,
-				href,
-				normalizedHref,
-			});
-
 			parsedBuildings.push({
 				shortname,
 				fullname,
@@ -843,8 +800,35 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			});
 		}
 
+		if (parsedBuildings.length === 0) {
+			rec.status = "failed";
+			rec.message = "No building table found in index.htm";
+			await save();
+			return;
+		}
+
 		rec.stats.buildings_total = parsedBuildings.length;
 		rec.stats.buildings_seen = new Set(parsedBuildings.map((b) => b.shortname)).size;
+
+		function findZipFile(z: JSZip, path: string): JSZip.JSZipObject | undefined {
+			const cleaned = normalizeZipEntryPath(path);
+			return (
+				z.files[cleaned] ??
+				z.files[cleaned.replace(/\//g, "\\")] ??
+				Object.values(z.files).find((f) => {
+					if (f.dir) return false;
+					const fn = normalizeZipEntryPath(f.name);
+					return fn === cleaned || fn.endsWith(`/${cleaned}`);
+				})
+			);
+		}
+
+		const roomNumberCell = (c: any) => hasClass(c, "views-field-field-room-number") || hasClass(c, "room-number");
+		const roomCapacityCell = (c: any) => hasClass(c, "views-field-field-room-capacity") || hasClass(c, "room-capacity");
+		const roomFurnitureCell = (c: any) =>
+			hasClass(c, "views-field-field-room-furniture") || hasClass(c, "room-furniture");
+		const roomTypeCell = (c: any) => hasClass(c, "views-field-field-room-type") || hasClass(c, "room-type");
+		const roomNothingCell = (c: any) => hasClass(c, "views-field-nothing") || hasClass(c, "nothing");
 
 		for (const building of parsedBuildings) {
 			const geo = await fetchGeoFromHttp(building.address);
@@ -890,33 +874,8 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 			rec.stats.buildings_processed += 1;
 
-			function findZipFile(zip: JSZip, path: string): JSZip.JSZipObject | undefined {
-				const cleaned = normalizeZipEntryPath(path);
-				return (
-					zip.files[cleaned] ??
-					zip.files[cleaned.replace(/\//g, "\\")] ??
-					Object.values(zip.files).find((f) => {
-						if (f.dir) return false;
-						const fn = normalizeZipEntryPath(f.name);
-						return fn === cleaned || fn.endsWith(`/${cleaned}`);
-					})
-				);
-			}
-
-			console.log("\n[DEBUG] CHECKING BUILDING FILE:");
-			console.log("[DEBUG] building shortname:", building.shortname);
-			console.log("[DEBUG] requested href:", building.href);
-
 			const buildingFile = findZipFile(zip, building.href);
-
-			console.log("[DEBUG] resolved file:", buildingFile?.name ?? "<NOT FOUND>");
-
 			if (!buildingFile) {
-				console.log(
-					"[DEBUG] similar candidates:",
-					allFileNames.filter((n) => n.toLowerCase().includes(building.shortname.toLowerCase())).slice(0, 10)
-				);
-				rec.stats.buildings_skipped += 1;
 				continue;
 			}
 
@@ -929,73 +888,62 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 			let roomDoc: any;
 			try {
-				roomDoc = parse5.parse(roomContent);
+				roomDoc = parseHtml(roomContent);
 			} catch {
 				continue;
 			}
 
-			const roomTables = findElementsByTag(roomDoc, "table").filter((t) => hasClass(t, "views-table"));
-
-			let roomRows: any[] = [];
-			for (const table of roomTables) {
-				const rows = findElementsByTag(table, "tr");
-				const matchingRows = rows.filter((row) => {
-					const cells = findElementsByTag(row, "td");
-					return (
-						cells.some((c) => hasClass(c, "views-field-field-room-number")) &&
-						cells.some((c) => hasClass(c, "views-field-field-room-capacity")) &&
-						cells.some((c) => hasClass(c, "views-field-field-room-furniture")) &&
-						cells.some((c) => hasClass(c, "views-field-field-room-type")) &&
-						cells.some((c) => hasClass(c, "views-field-nothing"))
-					);
-				});
-
-				if (matchingRows.length > 0) {
-					roomRows = matchingRows;
-					break;
-				}
+			const firstRoomTable = findElementsByTag(roomDoc, "table").find((t) => hasClass(t, "views-table"));
+			if (!firstRoomTable) {
+				continue;
 			}
 
+			const roomRows = findElementsByTag(firstRoomTable, "tr").filter((row) => {
+				const cells = findElementsByTag(row, "td");
+				return (
+					cells.some(roomNumberCell) &&
+					cells.some(roomCapacityCell) &&
+					cells.some(roomFurnitureCell) &&
+					cells.some(roomTypeCell) &&
+					cells.some(roomNothingCell)
+				);
+			});
+
 			rec.stats.rooms_total += roomRows.length;
-			console.log("[DEBUG] ROOM ROWS FOUND:", roomRows.length, "for building", building.shortname);
 
 			const parsedRooms: ParsedRoom[] = [];
 
 			for (const row of roomRows) {
 				const cells = findElementsByTag(row, "td");
 
-				const numberCell = cells.find((c) => hasClass(c, "views-field-field-room-number"));
-				const seatsCell = cells.find((c) => hasClass(c, "views-field-field-room-capacity"));
-				const furnitureCell = cells.find((c) => hasClass(c, "views-field-field-room-furniture"));
-				const typeCell = cells.find((c) => hasClass(c, "views-field-field-room-type"));
-				const hrefCell =
-					cells.find((c) => hasClass(c, "views-field-nothing")) ??
-					cells.find((c) => hasClass(c, "views-field-field-room-href"));
+				const numberCell = cells.find(roomNumberCell);
+				const seatsCell = cells.find(roomCapacityCell);
+				const furnitureCell = cells.find(roomFurnitureCell);
+				const typeCell = cells.find(roomTypeCell);
+				const nothingCell = cells.find(roomNothingCell);
 
-				if (!numberCell || !seatsCell || !furnitureCell || !typeCell) {
+				if (!numberCell || !seatsCell || !furnitureCell || !typeCell || !nothingCell) {
 					rec.stats.rooms_skipped += 1;
 					continue;
 				}
 
 				const numberLink = findElementsByTag(numberCell, "a")[0];
-				if (!numberLink) {
+				const nothingLink = findElementsByTag(nothingCell, "a")[0];
+				if (!numberLink || !nothingLink) {
 					rec.stats.rooms_skipped += 1;
 					continue;
 				}
 
 				const number = getTextContent(numberLink);
-				const seatsRaw = getTextContent(seatsCell);
-				const seats = Number(seatsRaw);
-				const furniture = getTextContent(furnitureCell);
-				const type = getTextContent(typeCell);
-
-				const hrefLink = (hrefCell ? findElementsByTag(hrefCell, "a")[0] : null) ?? numberLink;
-				const href = getAttrValue(hrefLink, "href");
-
-				if (!number || !Number.isFinite(seats) || !furniture || !href) {
+				const seats = parseNonNegativeInt(getTextContent(seatsCell));
+				if (seats === null) {
 					rec.stats.rooms_skipped += 1;
 					continue;
 				}
+
+				const furniture = getTextContent(furnitureCell);
+				const type = getTextContent(typeCell);
+				const href = getAttrValue(nothingLink, "href") ?? "";
 
 				parsedRooms.push({
 					number,
@@ -1053,9 +1001,6 @@ export async function createApp(config: AppConfig): Promise<Application> {
 				rec.stats.rooms_processed += 1;
 			}
 		}
-
-		console.log("\n[DEBUG] FINAL STATS:", rec.stats);
-		console.log("[DEBUG] ===== PROCESS COMPLETE =====\n");
 
 		rec.status = "completed";
 		rec.message = "Dataset processing complete";
@@ -1616,10 +1561,30 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 		const columnsRaw = options.COLUMNS;
 		const orderRaw = options.ORDER;
+		const limitRaw = options.LIMIT;
+		const offsetRaw = options.OFFSET;
 
 		if (columnsRaw === undefined) throw new Error("Missing COLUMNS");
 		if (!Array.isArray(columnsRaw) || columnsRaw.length === 0 || columnsRaw.some((c) => typeof c !== "string")) {
 			throw new Error("Missing COLUMNS");
+		}
+
+		const hasExplicitLimit = limitRaw !== undefined;
+		let limitNum = RESULT_LIMIT;
+		let offsetNum = 0;
+
+		if (limitRaw !== undefined) {
+			if (typeof limitRaw !== "number" || !Number.isInteger(limitRaw) || limitRaw < 1 || limitRaw > RESULT_LIMIT) {
+				throw new Error("LIMIT must be an integer between 1 and 5000");
+			}
+			limitNum = limitRaw;
+		}
+
+		if (offsetRaw !== undefined) {
+			if (typeof offsetRaw !== "number" || !Number.isInteger(offsetRaw) || offsetRaw < 0) {
+				throw new Error("OFFSET must be an integer >= 0");
+			}
+			offsetNum = offsetRaw;
 		}
 
 		const filterValidated = validateFilterObjectForKind(where, kind);
@@ -1648,7 +1613,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			transformationPlan === null ? null : (transformationPlan as TransformationPlan)
 		);
 
-		if (transformedRows.length > RESULT_LIMIT) {
+		if (!hasExplicitLimit && transformedRows.length > RESULT_LIMIT) {
 			const err: any = new Error("Query would return more than 5000 results");
 			err.status = 413;
 			err.limit = RESULT_LIMIT;
@@ -1656,7 +1621,8 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		}
 
 		const sortedRows = sortRows(transformedRows, orderPlan === null ? null : (orderPlan as OrderPlan));
-		return projectRows(sortedRows, columnsRaw);
+		const pagedRows = sortedRows.slice(offsetNum, offsetNum + limitNum);
+		return projectRows(pagedRows, columnsRaw);
 	}
 
 	async function handlePostDataset(req: express.Request, res: express.Response): Promise<void> {
@@ -1756,9 +1722,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		}
 
 		const statsOut =
-			rec.kind === "course_offerings"
-				? courseOfferingsStatsForApi(rec.stats)
-				: facilitiesStatsForApi(rec.stats);
+			rec.kind === "course_offerings" ? courseOfferingsStatsForApi(rec.stats) : facilitiesStatsForApi(rec.stats);
 
 		res.status(200).json({
 			id: rec.id,

@@ -43,19 +43,55 @@ function round(value: number, digits = 1) {
 	return Math.round(value * factor) / factor;
 }
 
+type ScatterDatum = DepartmentInsight & { size: number };
+
+const SCATTER_HIT_PADDING = 10;
+const SCATTER_MIN_HIT_RADIUS = 14;
+
+function scatterSymbolRadius(size: number) {
+	return Math.sqrt(Math.max(size, 1) / Math.PI);
+}
+
+/** Visible dot plus a larger transparent circle on top so small / tight points are easier to hover. */
+function deptScatterShape(props: unknown) {
+	const p = props as { cx?: number; cy?: number; size?: number; fill?: string };
+	const { cx, cy, size = 64, fill } = p;
+	if (cx == null || cy == null) return <g />;
+	const r = scatterSymbolRadius(size);
+	const hitR = Math.max(r + SCATTER_HIT_PADDING, SCATTER_MIN_HIT_RADIUS);
+	return (
+		<g>
+			<circle cx={cx} cy={cy} r={r} fill={fill} />
+			<circle cx={cx} cy={cy} r={hitR} fill="transparent" stroke="none" aria-hidden />
+		</g>
+	);
+}
+
+function deptScatterActiveShape(props: unknown) {
+	const p = props as { cx?: number; cy?: number; size?: number; fill?: string };
+	const { cx, cy, size = 64, fill } = p;
+	if (cx == null || cy == null) return <g />;
+	const r = scatterSymbolRadius(size) + 2;
+	const hitR = Math.max(r + SCATTER_HIT_PADDING, SCATTER_MIN_HIT_RADIUS);
+	return (
+		<g>
+			<circle cx={cx} cy={cy} r={r} fill={fill} stroke="hsl(220 15% 22%)" strokeWidth={2} />
+			<circle cx={cx} cy={cy} r={hitR} fill="transparent" stroke="none" aria-hidden />
+		</g>
+	);
+}
+
 export function InsightsDashboard({ deptRows, facilityRows, loading, error }: Props) {
 	const [topCount, setTopCount] = useState(10);
 	const [activePieIndex, setActivePieIndex] = useState<number | undefined>(undefined);
 
 	const deptSummary = useMemo(() => deptRows.slice(), [deptRows]);
 
-	const scatterData = useMemo(
-		() =>
-			deptSummary
-				.slice(0, topCount)
-				.map((item) => ({ ...item, size: Math.max(8, Math.sqrt(item.enrollment) / 2) })),
-		[deptSummary, topCount],
-	);
+	const scatterData = useMemo((): ScatterDatum[] => {
+		return deptSummary
+			.slice(0, topCount)
+			.map((item) => ({ ...item, size: Math.max(8, Math.sqrt(item.enrollment) / 2) }));
+	}, [deptSummary, topCount]);
 
 	const pieData = useMemo(
 		() =>
@@ -155,9 +191,9 @@ export function InsightsDashboard({ deptRows, facilityRows, loading, error }: Pr
 								</label>
 							</div>
 
-							<div className="chartWrap">
+							<div className="chartWrap scatterDeptChart">
 								<ResponsiveContainer width="100%" height={320}>
-									<ScatterChart margin={{ top: 8, right: 8, left: 8, bottom: 28 }}>
+									<ScatterChart layout="horizontal" margin={{ top: 8, right: 8, left: 8, bottom: 28 }}>
 										<CartesianGrid strokeDasharray="3 3" />
 										<XAxis
 											type="number"
@@ -178,13 +214,30 @@ export function InsightsDashboard({ deptRows, facilityRows, loading, error }: Pr
 												style: { textAnchor: "middle" },
 											}}
 										/>
-										<ZAxis type="number" dataKey="size" range={[80, 500]} />
+										<ZAxis type="number" dataKey="size" name="Students" range={[80, 500]} />
 										<Tooltip
 											cursor={{ strokeDasharray: "3 3" }}
-											formatter={(value: number, name: string) => [round(value, 2), name]}
-											labelFormatter={(_, payload) => payload?.[0]?.payload?.dept ?? "Department"}
+											formatter={(
+												value: number,
+												name: string,
+												item: { dataKey?: unknown; payload?: ScatterDatum },
+											) => {
+												if (item.dataKey === "size" && item.payload?.enrollment != null) {
+													return [item.payload.enrollment.toLocaleString(), "Students"];
+												}
+												return [round(value, 2), name];
+											}}
+											labelFormatter={(_, payload) =>
+												(payload as { payload?: { dept?: string } }[])?.[0]?.payload?.dept ??
+												"Department"
+											}
 										/>
-										<Scatter name="Departments" data={scatterData}>
+										<Scatter
+											name="Departments"
+											data={scatterData}
+											shape={deptScatterShape}
+											activeShape={deptScatterActiveShape}
+										>
 											<LabelList dataKey="dept" position="top" fontSize={11} />
 										</Scatter>
 									</ScatterChart>
