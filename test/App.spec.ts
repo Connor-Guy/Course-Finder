@@ -1842,6 +1842,8 @@ describe("REST API v1", function () {
 		expect(postRes.body).to.have.property("status", "processing");
 		expect(postRes.body).to.have.property("kind", "course_offerings");
 		expect(postRes.body).to.have.property("id").that.is.a("string");
+
+		await waitForDatasetCompletion(postRes.body.id, "v2");
 	});
 
 	it("GET /api/v2/datasets/:id returns 404 for unknown dataset", async () => {
