@@ -677,8 +677,13 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			return results;
 		};
 
+		/** Relative href from index.htm: strip leading `./` (may repeat) before resolving into the zip. */
 		const normalizeZipPath = (href: string, basePrefix = ""): string => {
-			const cleaned = href.replace(/^\.\//, "").replace(/^\/+/, "");
+			let cleaned = href.trim();
+			while (cleaned.startsWith("./")) {
+				cleaned = cleaned.slice(2);
+			}
+			cleaned = cleaned.replace(/^\/+/, "");
 			return `${basePrefix}${cleaned}`;
 		};
 
@@ -886,16 +891,30 @@ export async function createApp(config: AppConfig): Promise<Application> {
 				/* Rooms only after building persisted; room id = shortname_number; validate like PUT .../rooms/{room} */
 
 				function findZipFile(zip: JSZip, path: string): JSZip.JSZipObject | undefined {
-					const cleaned = normalizeZipEntryPath(path);
-					return (
-						zip.files[cleaned] ??
-						zip.files[cleaned.replace(/\//g, "\\")] ??
-						Object.values(zip.files).find((f) => {
-							if (f.dir) return false;
-							const fn = normalizeZipEntryPath(f.name);
-							return fn === cleaned || fn.endsWith(`/${cleaned}`);
-						})
-					);
+					const lookupOne = (relPath: string): JSZip.JSZipObject | undefined => {
+						const cleaned = normalizeZipEntryPath(relPath);
+						return (
+							zip.files[cleaned] ??
+							zip.files[cleaned.replace(/\//g, "\\")] ??
+							Object.values(zip.files).find((f) => {
+								if (f.dir) return false;
+								const fn = normalizeZipEntryPath(f.name);
+								return fn === cleaned || fn.endsWith(`/${cleaned}`);
+							})
+						);
+					};
+
+					let found = lookupOne(path);
+					if (found) return found;
+
+					/* Archives use `.htm`; some index links use `.html` (or the reverse). */
+					const lower = path.toLowerCase();
+					if (lower.endsWith(".html")) {
+						found = lookupOne(`${path.slice(0, -5)}.htm`);
+					} else if (lower.endsWith(".htm")) {
+						found = lookupOne(`${path.slice(0, -4)}.html`);
+					}
+					return found;
 				}
 
 				/* Linked HTML is relative to zip root (building.href from index.htm). If missing, unparseable, or no room table: skip rooms only; building stays valid. */
