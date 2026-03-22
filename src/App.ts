@@ -341,9 +341,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		else if (typeof body.href !== "string") fields.href = "expected a string";
 
 		if (body?.seats === undefined) fields.seats = "required but missing";
-		else if (typeof body.seats !== "number" || !Number.isInteger(body.seats) || body.seats < 0) {
-			fields.seats = "expected an integer >= 0";
-		}
+		else if (typeof body.seats !== "number" || body.seats < 0) fields.seats = "expected a number >= 0";
 
 		return fields;
 	}
@@ -958,29 +956,31 @@ export async function createApp(config: AppConfig): Promise<Application> {
 				const seatsCell = cells.find((c) => hasClass(c, "views-field-field-room-capacity"));
 				const furnitureCell = cells.find((c) => hasClass(c, "views-field-field-room-furniture"));
 				const typeCell = cells.find((c) => hasClass(c, "views-field-field-room-type"));
-				const hrefCell = cells.find((c) => hasClass(c, "views-field-nothing"));
+				const hrefCell =
+					cells.find((c) => hasClass(c, "views-field-nothing")) ??
+					cells.find((c) => hasClass(c, "views-field-field-room-href"));
 
-				if (!numberCell || !seatsCell || !furnitureCell || !typeCell || !hrefCell) {
+				if (!numberCell || !seatsCell || !furnitureCell || !typeCell) {
 					rec.stats.rooms_skipped += 1;
 					continue;
 				}
 
 				const numberLink = findElementsByTag(numberCell, "a")[0];
-				const hrefLink = findElementsByTag(hrefCell, "a")[0];
-
-				if (!numberLink || !hrefLink) {
+				if (!numberLink) {
 					rec.stats.rooms_skipped += 1;
 					continue;
 				}
 
-				const number = getTextContent(numberLink).trim();
-				const seatsRaw = getTextContent(seatsCell).trim();
-				const seats = Number.parseInt(seatsRaw, 10);
-				const furniture = getTextContent(furnitureCell).trim();
-				const type = getTextContent(typeCell).trim();
-				const href = getAttrValue(hrefLink, "href") ?? "";
+				const number = getTextContent(numberLink);
+				const seatsRaw = getTextContent(seatsCell);
+				const seats = Number(seatsRaw);
+				const furniture = getTextContent(furnitureCell);
+				const type = getTextContent(typeCell);
 
-				if (!Number.isInteger(seats) || seats < 0) {
+				const hrefLink = (hrefCell ? findElementsByTag(hrefCell, "a")[0] : null) ?? numberLink;
+				const href = getAttrValue(hrefLink, "href");
+
+				if (number.trim() === "" || !Number.isFinite(seats) || href === null) {
 					rec.stats.rooms_skipped += 1;
 					continue;
 				}
