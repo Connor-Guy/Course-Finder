@@ -2640,7 +2640,7 @@ describe("REST API v1", function () {
 				type: "expected a string",
 				furniture: "expected a string",
 				href: "expected a string",
-				seats: "expected an integer >= 0",
+				seats: "expected a number >= 0",
 			},
 		});
 	});
