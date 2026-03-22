@@ -145,8 +145,29 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		}
 	}
 
+	/**
+	 * Geolocation service: GET with URL-encoded address from index.htm building row.
+	 * If the request fails, HTTP status is not 200, body has `error`, or lat/lon are missing/invalid, returns null (skip building).
+	 */
 	async function fetchGeoFromHttp(address: string): Promise<GeoPoint | null> {
 		const url = `http://cs310.students.cs.ubc.ca:11316/api/v1/project_team${TEAM_NUMBER}/${encodeURIComponent(address)}`;
+
+		const parseLatLon = (parsed: any): GeoPoint | null => {
+			const lat =
+				typeof parsed?.lat === "number" && Number.isFinite(parsed.lat)
+					? parsed.lat
+					: typeof parsed?.lat === "string" && parsed.lat.trim() !== "" && Number.isFinite(Number(parsed.lat))
+						? Number(parsed.lat)
+						: null;
+			const lon =
+				typeof parsed?.lon === "number" && Number.isFinite(parsed.lon)
+					? parsed.lon
+					: typeof parsed?.lon === "string" && parsed.lon.trim() !== "" && Number.isFinite(Number(parsed.lon))
+						? Number(parsed.lon)
+						: null;
+			if (lat === null || lon === null) return null;
+			return { lat, lon };
+		};
 
 		return new Promise((resolve) => {
 			http
@@ -170,11 +191,8 @@ export async function createApp(config: AppConfig): Promise<Application> {
 								resolve(null);
 								return;
 							}
-							if (typeof parsed?.lat === "number" && typeof parsed?.lon === "number") {
-								resolve({ lat: parsed.lat, lon: parsed.lon });
-								return;
-							}
-							resolve(null);
+							const pt = parseLatLon(parsed);
+							resolve(pt);
 						} catch {
 							resolve(null);
 						}
@@ -671,106 +689,80 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 		const allFileNames = Object.keys(zip.files).filter((name) => !zip.files[name].dir);
 
-		console.log("\n[DEBUG] ===== ZIP CONTENTS =====");
-		console.log("[DEBUG] ZIP FILE COUNT:", allFileNames.length);
-		console.log("[DEBUG] FIRST 20 FILES:", allFileNames.slice(0, 20));
+		/** Spec: index.htm at the root of the archive only (not nested paths). */
+		const isRootIndexHtm = (name: string): boolean => {
+			const n = normalizeZipEntryPath(name).toLowerCase().replace(/^\.\//, "");
+			return n === "index.htm";
+		};
 
-		const indexCandidates = allFileNames.filter((name) => {
-			const normalized = normalizeZipEntryPath(name).toLowerCase();
-			return (
-				normalized === "index.htm" ||
-				normalized.endsWith("/index.htm") ||
-				normalized === "index.html" ||
-				normalized.endsWith("/index.html")
-			);
-		});
+		const rootIndexEntryName = allFileNames.find((name) => isRootIndexHtm(name));
 
-		console.log("[DEBUG] INDEX CANDIDATES:", indexCandidates);
-
-		console.log("INDEX CANDIDATES:", indexCandidates);
-
-		if (indexCandidates.length === 0) {
+		if (rootIndexEntryName === undefined) {
 			rec.status = "failed";
 			rec.message = "Missing index.htm file";
 			await save();
 			return;
 		}
 
-		const sortIndexCandidates = (candidates: string[]): string[] =>
-			candidates.slice().sort((a, b) => {
-				const na = normalizeZipEntryPath(a).toLowerCase();
-				const nb = normalizeZipEntryPath(b).toLowerCase();
-				const isRoot = (n: string) => n === "index.htm" || n === "index.html";
-				if (isRoot(na) !== isRoot(nb)) return isRoot(na) ? -1 : 1;
-				const bc = (n: string) => (n.includes("buildings-and-classrooms") ? 0 : 1);
-				if (bc(na) !== bc(nb)) return bc(na) - bc(nb);
-				return na.length - nb.length;
-			});
+		const indexFile = zip.files[rootIndexEntryName];
+		let indexContent: string;
+		try {
+			indexContent = await indexFile.async("string");
+		} catch {
+			rec.status = "failed";
+			rec.message = "index.htm could not be parsed";
+			await save();
+			return;
+		}
+
+		let indexDoc: any;
+		try {
+			indexDoc = parse5.parse(indexContent);
+		} catch {
+			rec.status = "failed";
+			rec.message = "index.htm could not be parsed";
+			await save();
+			return;
+		}
 
 		const getRowCells = (row: any): any[] => [...findElementsByTag(row, "td"), ...findElementsByTag(row, "th")];
 
-		const findBuildingRowsInDoc = (doc: any): any[] => {
-			const tables = findElementsByTag(doc, "table").filter((t) => hasClass(t, "views-table"));
-			for (const table of tables) {
-				const rows = findElementsByTag(table, "tr");
-				const matchingRows = rows.filter((row) => {
-					const cells = getRowCells(row);
-					return (
-						cells.some((c) => hasClass(c, "views-field-title")) &&
-						cells.some((c) => hasClass(c, "views-field-field-building-code")) &&
-						cells.some((c) => hasClass(c, "views-field-field-building-address"))
-					);
-				});
-				if (matchingRows.length > 0) {
-					return matchingRows;
-				}
-			}
-			return [];
-		};
-
-		let indexPath: string | null = null;
-		let buildingRows: any[] = [];
-
-		for (const cand of sortIndexCandidates(indexCandidates)) {
-			const file = zip.files[cand];
-			let content: string;
-			try {
-				content = await file.async("string");
-			} catch {
-				continue;
-			}
-			let doc: any;
-			try {
-				doc = parse5.parse(content);
-			} catch {
-				continue;
-			}
-			const rows = findBuildingRowsInDoc(doc);
-			if (rows.length > 0) {
-				indexPath = cand;
-				buildingRows = rows;
-				break;
-			}
-		}
-
-		if (!indexPath || buildingRows.length === 0) {
+		/** Spec: a table with class views-table in parsed index.htm. */
+		const viewsTables = findElementsByTag(indexDoc, "table").filter((t) => hasClass(t, "views-table"));
+		if (viewsTables.length === 0) {
 			rec.status = "failed";
 			rec.message = "No building table found in index.htm";
 			await save();
 			return;
 		}
 
-		const normIndexPath = normalizeZipEntryPath(indexPath);
-		const normLower = normIndexPath.toLowerCase();
-		let zipRoot = "";
-		if (normLower.endsWith("/index.htm")) {
-			zipRoot = normIndexPath.slice(0, -"index.htm".length);
-		} else if (normLower.endsWith("/index.html")) {
-			zipRoot = normIndexPath.slice(0, -"index.html".length);
+		/** Building rows: tr cells with title, building-code, and address fields (per course spec). */
+		let buildingRows: any[] = [];
+		for (const table of viewsTables) {
+			const rows = findElementsByTag(table, "tr");
+			const matchingRows = rows.filter((row) => {
+				const cells = getRowCells(row);
+				return (
+					cells.some((c) => hasClass(c, "views-field-title")) &&
+					cells.some((c) => hasClass(c, "views-field-field-building-code")) &&
+					cells.some((c) => hasClass(c, "views-field-field-building-address"))
+				);
+			});
+			if (matchingRows.length > 0) {
+				buildingRows = matchingRows;
+				break;
+			}
 		}
 
-		console.log("[DEBUG] USING indexPath:", indexPath);
-		console.log("[DEBUG] zipRoot:", zipRoot || "<root>");
+		if (buildingRows.length === 0) {
+			rec.status = "failed";
+			rec.message = "No building table found in index.htm";
+			await save();
+			return;
+		}
+
+		/** Root index.htm → links resolve relative to zip root. */
+		const zipRoot = "";
 
 		type ParsedBuilding = {
 			shortname: string;
@@ -792,6 +784,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		for (const row of buildingRows) {
 			const cells = getRowCells(row);
 
+			/* Spec — building row: cells by class; skip row if any required cell or <a> is missing. */
 			const titleCell = cells.find((c) => hasClass(c, "views-field-title"));
 			const codeCell = cells.find((c) => hasClass(c, "views-field-field-building-code"));
 			const addressCell = cells.find((c) => hasClass(c, "views-field-field-building-address"));
@@ -807,10 +800,12 @@ export async function createApp(config: AppConfig): Promise<Application> {
 				continue;
 			}
 
+			/* fullname: text of <a> in views-field-title; link: href on that <a>. */
 			const fullname = getTextContent(titleLink);
+			const href = getAttrValue(titleLink, "href");
+			/* shortname / address: text content of the code and address cells. */
 			const shortname = getTextContent(codeCell);
 			const address = getTextContent(addressCell);
-			const href = getAttrValue(titleLink, "href");
 
 			if (!fullname || !shortname || !address || !href) {
 				rec.stats.buildings_skipped += 1;
@@ -818,12 +813,6 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			}
 
 			const normalizedHref = normalizeZipPath(href, zipRoot);
-
-			console.log("[DEBUG] BUILDING PARSED:", {
-				shortname,
-				href,
-				normalizedHref,
-			});
 
 			parsedBuildings.push({
 				shortname,
@@ -835,7 +824,13 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 		rec.stats.buildings_total = parsedBuildings.length;
 
+		/*
+		 * Load resources (spec): buildings before rooms for each processed building.
+		 * Building id = shortname; name/address/lat/lon from index + geo; validate like PUT /api/v2/buildings/{id}.
+		 * Create if missing; else update only when name, address, lat, or lon differ.
+		 */
 		for (const building of parsedBuildings) {
+			/* Geolocation: skip entire building if no lat/lon */
 			const geo = await fetchGeoFromHttp(building.address);
 			if (!geo) {
 				rec.stats.buildings_skipped += 1;
@@ -879,6 +874,8 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 			rec.stats.buildings_processed += 1;
 
+			/* Rooms only after building persisted; room id = shortname_number; validate like PUT .../rooms/{room} */
+
 			function findZipFile(zip: JSZip, path: string): JSZip.JSZipObject | undefined {
 				const cleaned = normalizeZipEntryPath(path);
 				return (
@@ -892,20 +889,10 @@ export async function createApp(config: AppConfig): Promise<Application> {
 				);
 			}
 
-			console.log("\n[DEBUG] CHECKING BUILDING FILE:");
-			console.log("[DEBUG] building shortname:", building.shortname);
-			console.log("[DEBUG] requested href:", building.href);
-
+			/* Linked HTML is relative to zip root (building.href from index.htm). If missing, unparseable, or no room table: skip rooms only; building stays valid. */
 			const buildingFile = findZipFile(zip, building.href);
 
-			console.log("[DEBUG] resolved file:", buildingFile?.name ?? "<NOT FOUND>");
-
 			if (!buildingFile) {
-				console.log(
-					"[DEBUG] similar candidates:",
-					allFileNames.filter((n) => n.toLowerCase().includes(building.shortname.toLowerCase())).slice(0, 10)
-				);
-				rec.stats.buildings_skipped += 1;
 				continue;
 			}
 
@@ -934,7 +921,8 @@ export async function createApp(config: AppConfig): Promise<Application> {
 						cells.some((c) => hasClass(c, "views-field-field-room-number")) &&
 						cells.some((c) => hasClass(c, "views-field-field-room-capacity")) &&
 						cells.some((c) => hasClass(c, "views-field-field-room-furniture")) &&
-						cells.some((c) => hasClass(c, "views-field-field-room-type"))
+						cells.some((c) => hasClass(c, "views-field-field-room-type")) &&
+						cells.some((c) => hasClass(c, "views-field-nothing"))
 					);
 				});
 
@@ -945,7 +933,6 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			}
 
 			rec.stats.rooms_total += roomRows.length;
-			console.log("[DEBUG] ROOM ROWS FOUND:", roomRows.length, "for building", building.shortname);
 
 			const parsedRooms: ParsedRoom[] = [];
 
@@ -956,11 +943,9 @@ export async function createApp(config: AppConfig): Promise<Application> {
 				const seatsCell = cells.find((c) => hasClass(c, "views-field-field-room-capacity"));
 				const furnitureCell = cells.find((c) => hasClass(c, "views-field-field-room-furniture"));
 				const typeCell = cells.find((c) => hasClass(c, "views-field-field-room-type"));
-				const hrefCell =
-					cells.find((c) => hasClass(c, "views-field-nothing")) ??
-					cells.find((c) => hasClass(c, "views-field-field-room-href"));
+				const hrefCell = cells.find((c) => hasClass(c, "views-field-nothing"));
 
-				if (!numberCell || !seatsCell || !furnitureCell || !typeCell) {
+				if (!numberCell || !seatsCell || !furnitureCell || !typeCell || !hrefCell) {
 					rec.stats.rooms_skipped += 1;
 					continue;
 				}
@@ -971,16 +956,18 @@ export async function createApp(config: AppConfig): Promise<Application> {
 					continue;
 				}
 
+				/* href: <a> in views-field-nothing; some rows use the number cell's <a> when the nothing-cell has no link */
+				const hrefLink = findElementsByTag(hrefCell, "a")[0] ?? numberLink;
+				const href = getAttrValue(hrefLink, "href");
+
+				/* number: <a> in views-field-field-room-number */
 				const number = getTextContent(numberLink);
 				const seatsRaw = getTextContent(seatsCell);
 				const seats = Number(seatsRaw);
 				const furniture = getTextContent(furnitureCell);
 				const type = getTextContent(typeCell);
 
-				const hrefLink = (hrefCell ? findElementsByTag(hrefCell, "a")[0] : null) ?? numberLink;
-				const href = getAttrValue(hrefLink, "href");
-
-				if (number.trim() === "" || !Number.isFinite(seats) || href === null) {
+				if (number.trim() === "" || !Number.isFinite(seats) || href === null || href.trim() === "") {
 					rec.stats.rooms_skipped += 1;
 					continue;
 				}
@@ -1039,9 +1026,6 @@ export async function createApp(config: AppConfig): Promise<Application> {
 				rec.stats.rooms_processed += 1;
 			}
 		}
-
-		console.log("\n[DEBUG] FINAL STATS:", rec.stats);
-		console.log("[DEBUG] ===== PROCESS COMPLETE =====\n");
 
 		rec.status = "completed";
 		rec.message = "Dataset processing complete";

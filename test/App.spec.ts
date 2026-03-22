@@ -2464,7 +2464,7 @@ describe("REST API v1", function () {
 		});
 	});
 
-	it("POST /api/v2/datasets should find index when zip entry paths use backslashes (Windows)", async () => {
+	it("POST /api/v2/datasets should require root index.htm (nested index path alone is not valid)", async () => {
 		const zip = new JSZip();
 		zip.file(
 			"campus\\index.htm",
@@ -2483,7 +2483,7 @@ describe("REST API v1", function () {
 		expect(dataset).to.include({
 			status: "failed",
 			kind: "facilities",
-			message: "No building table found in index.htm",
+			message: "Missing index.htm file",
 		});
 	});
 
