@@ -454,7 +454,7 @@ describe("REST API v1", function () {
 			id: courseId,
 			dept: "CPSC",
 			code: "310",
-			title: "Intro to SE (most recent)",
+			title: "Intro to SE (older)",
 		});
 
 		const s1 = await request(app).get(`/api/v1/courses/${courseId}/sections/offer-1`);

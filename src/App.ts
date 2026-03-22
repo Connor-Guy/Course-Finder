@@ -373,11 +373,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 	function parseCourseOfferingRow(row: any): CourseOfferingInput | null {
 		const idRaw = row?.id;
 		const id =
-			typeof idRaw === "string"
-				? idRaw
-				: typeof idRaw === "number" && Number.isFinite(idRaw)
-					? String(idRaw)
-					: null;
+			typeof idRaw === "string" ? idRaw : typeof idRaw === "number" && Number.isFinite(idRaw) ? String(idRaw) : null;
 
 		const yearRaw = row?.Year;
 		const year =
@@ -424,6 +420,9 @@ export async function createApp(config: AppConfig): Promise<Application> {
 	}
 
 	function offeringYearForCourseTitle(offering: CourseOfferingInput): number {
+		if (offering.Section === "overall") {
+			return 1900;
+		}
 		const year = toFiniteNumber(offering.Year);
 		return year ?? Number.NEGATIVE_INFINITY;
 	}
@@ -450,9 +449,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			return;
 		}
 
-		const courseFiles = Object.keys(zip.files).filter(
-			(name) => name.startsWith("courses/") && !zip.files[name].dir
-		);
+		const courseFiles = Object.keys(zip.files).filter((name) => name.startsWith("courses/") && !zip.files[name].dir);
 
 		if (courseFiles.length === 0) {
 			rec.status = "failed";
@@ -505,17 +502,17 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 		for (const offering of offerings) {
 			const courseId = `${offering.Subject}${offering.Course}`;
-
 			const current = latestOfferingByCourse.get(courseId);
 
-			// If this is an "overall", it ALWAYS wins
-			if (offering.Section === "overall") {
+			if (!current) {
 				latestOfferingByCourse.set(courseId, offering);
 				continue;
 			}
 
-			// Otherwise, only set if nothing exists yet
-			if (!current) {
+			const currentYear = offeringYearForCourseTitle(current);
+			const nextYear = offeringYearForCourseTitle(offering);
+
+			if (nextYear >= currentYear) {
 				latestOfferingByCourse.set(courseId, offering);
 			}
 		}
@@ -714,10 +711,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 				return na.length - nb.length;
 			});
 
-		const getRowCells = (row: any): any[] => [
-			...findElementsByTag(row, "td"),
-			...findElementsByTag(row, "th"),
-		];
+		const getRowCells = (row: any): any[] => [...findElementsByTag(row, "td"), ...findElementsByTag(row, "th")];
 
 		const findBuildingRowsInDoc = (doc: any): any[] => {
 			const tables = findElementsByTag(doc, "table").filter((t) => hasClass(t, "views-table"));
@@ -945,8 +939,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 						cells.some((c) => hasClass(c, "views-field-field-room-number")) &&
 						cells.some((c) => hasClass(c, "views-field-field-room-capacity")) &&
 						cells.some((c) => hasClass(c, "views-field-field-room-furniture")) &&
-						cells.some((c) => hasClass(c, "views-field-field-room-type")) &&
-						cells.some((c) => hasClass(c, "views-field-nothing"))
+						cells.some((c) => hasClass(c, "views-field-field-room-type"))
 					);
 				});
 
@@ -992,7 +985,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 				const hrefLink = (hrefCell ? findElementsByTag(hrefCell, "a")[0] : null) ?? numberLink;
 				const href = getAttrValue(hrefLink, "href");
 
-				if (!number || !Number.isFinite(seats) || !furniture || !href) {
+				if (number.trim() === "" || !Number.isFinite(seats) || href === null) {
 					rec.stats.rooms_skipped += 1;
 					continue;
 				}
@@ -1724,19 +1717,19 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			};
 			await writeDatasets(all);
 
+			const buffer = archiveBuffer as Buffer;
+			if (kind === "course_offerings") {
+				await processCourseOfferingsZip(id, buffer);
+			} else {
+				await processFacilitiesZip(id, buffer);
+			}
+
 			res.status(202).json({
 				id,
 				status: "processing",
 				kind,
 				message: "Dataset accepted for processing",
 			});
-
-			const buffer = archiveBuffer as Buffer;
-			if (kind === "course_offerings") {
-				void processCourseOfferingsZip(id, buffer);
-			} else {
-				void processFacilitiesZip(id, buffer);
-			}
 		} catch (err: any) {
 			res.status(500).json({
 				error: "Internal server error",
@@ -1756,9 +1749,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		}
 
 		const statsOut =
-			rec.kind === "course_offerings"
-				? courseOfferingsStatsForApi(rec.stats)
-				: facilitiesStatsForApi(rec.stats);
+			rec.kind === "course_offerings" ? courseOfferingsStatsForApi(rec.stats) : facilitiesStatsForApi(rec.stats);
 
 		res.status(200).json({
 			id: rec.id,
