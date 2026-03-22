@@ -979,6 +979,8 @@ describe("REST API v1", function () {
 		expect(done.body.stats.sections_seen).to.equal(1);
 		expect(done.body.stats.courses_added).to.equal(1);
 		expect(done.body.stats.sections_added).to.equal(1);
+		expect(done.body.stats).to.not.have.property("buildings_total");
+		expect(done.body.stats).to.not.have.property("rooms_added");
 	});
 
 	it("POST /api/v1/search should return 400 Missing WHERE", async () => {
@@ -2912,6 +2914,8 @@ describe("REST API v1", function () {
 		expect(dataset.stats.buildings_total).to.equal(1);
 		expect(dataset.stats.buildings_processed).to.equal(1);
 		expect(dataset.stats.rooms_processed).to.equal(1);
+		expect(dataset.stats).to.not.have.property("files_total");
+		expect(dataset.stats).to.not.have.property("courses_seen");
 
 		const buildingRes = await request(app).get("/api/v2/buildings/IKB");
 		expect(buildingRes).to.have.property("status", OK);

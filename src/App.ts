@@ -221,6 +221,45 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		stats: CourseOfferingsUploadStats | FacilitiesUploadStats;
 	};
 
+	/** Coerce persisted stats to numbers; GET responses must not mix course vs facilities stat keys. */
+	function statNum(v: unknown): number {
+		const n = typeof v === "number" ? v : Number(v);
+		return Number.isFinite(n) ? n : 0;
+	}
+
+	function courseOfferingsStatsForApi(stats: unknown): CourseOfferingsUploadStats {
+		const s = stats && typeof stats === "object" && !Array.isArray(stats) ? (stats as Record<string, unknown>) : {};
+		return {
+			files_total: statNum(s.files_total),
+			files_processed: statNum(s.files_processed),
+			files_skipped: statNum(s.files_skipped),
+			courses_seen: statNum(s.courses_seen),
+			courses_added: statNum(s.courses_added),
+			courses_modified: statNum(s.courses_modified),
+			sections_seen: statNum(s.sections_seen),
+			sections_added: statNum(s.sections_added),
+			sections_modified: statNum(s.sections_modified),
+		};
+	}
+
+	function facilitiesStatsForApi(stats: unknown): FacilitiesUploadStats {
+		const s = stats && typeof stats === "object" && !Array.isArray(stats) ? (stats as Record<string, unknown>) : {};
+		return {
+			buildings_total: statNum(s.buildings_total),
+			buildings_processed: statNum(s.buildings_processed),
+			buildings_skipped: statNum(s.buildings_skipped),
+			buildings_seen: statNum(s.buildings_seen),
+			buildings_added: statNum(s.buildings_added),
+			buildings_modified: statNum(s.buildings_modified),
+			rooms_total: statNum(s.rooms_total),
+			rooms_processed: statNum(s.rooms_processed),
+			rooms_skipped: statNum(s.rooms_skipped),
+			rooms_seen: statNum(s.rooms_seen),
+			rooms_added: statNum(s.rooms_added),
+			rooms_modified: statNum(s.rooms_modified),
+		};
+	}
+
 	const DATASET_FILE = `${datadir}/datasets.json`;
 
 	async function readDatasets(): Promise<Record<string, DatasetRecord>> {
@@ -1716,11 +1755,16 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			return;
 		}
 
+		const statsOut =
+			rec.kind === "course_offerings"
+				? courseOfferingsStatsForApi(rec.stats)
+				: facilitiesStatsForApi(rec.stats);
+
 		res.status(200).json({
 			id: rec.id,
 			status: rec.status,
 			kind: rec.kind,
-			stats: rec.stats,
+			stats: statsOut,
 			message: rec.message,
 		});
 	}
