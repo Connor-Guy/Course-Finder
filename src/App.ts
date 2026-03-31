@@ -5,6 +5,9 @@ import multer = require("multer");
 import JSZip = require("jszip");
 import * as http from "node:http";
 import { Decimal } from "decimal.js";
+import { createCourseRepository } from "./repositories/courseRepository";
+import { createCourseService } from "./services/courseService";
+import { createCourseRouter } from "./routes/courseRoutes";
 
 export type Application = ReturnType<typeof express>;
 
@@ -17,6 +20,9 @@ export async function createApp(config: AppConfig): Promise<Application> {
 	const { datadir } = config;
 
 	await fs.mkdir(datadir, { recursive: true });
+
+	const courseRepo = createCourseRepository(datadir);
+	const courseService = createCourseService(courseRepo);
 
 	const upload = multer({
 		storage: multer.memoryStorage(),
@@ -1823,86 +1829,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		}
 	});
 
-	app.get("/api/v1/courses", async (req, res) => {
-		const params: Record<string, string> = {};
-		const files = await fs.readdir(datadir);
-		const courseFiles = files.filter((f) => isCourseFile(f)).sort();
-
-		const limitRaw = req.query.limit;
-		const offsetRaw = req.query.offset;
-		const limitNum = limitRaw === undefined ? 100 : Number(limitRaw);
-		const offsetNum = offsetRaw === undefined ? 0 : Number(offsetRaw);
-
-		if (limitRaw !== undefined && (typeof limitRaw !== "string" || !Number.isInteger(limitNum) || limitNum < 1 || limitNum > 5000)) {
-			params.limit = "expected an integer between 1 and 5000";
-		}
-		if (offsetRaw !== undefined && (typeof offsetRaw !== "string" || !Number.isInteger(offsetNum) || offsetNum < 0)) {
-			params.offset = "expected an integer >= 0";
-		}
-		if (Object.keys(params).length > 0) {
-			res.status(400).json({ error: "Invalid request parameters", params });
-			return;
-		}
-
-		const courses: any[] = [];
-		for (const file of courseFiles) {
-			const content = await fs.readFile(`${datadir}/${file}`, "utf-8");
-			courses.push(JSON.parse(content));
-		}
-		courses.sort((a, b) => String(a.id).localeCompare(String(b.id)));
-
-		res.status(200).json({ total: courses.length, limit: limitNum, offset: offsetNum, items: courses.slice(offsetNum, offsetNum + limitNum) });
-	});
-
-	app.get("/api/v1/courses/:course", async (req, res) => {
-		const courseID = req.params.course;
-		const coursePath = `${datadir}/${courseID}.json`;
-		if (!(await fileExists(coursePath))) { notFound(res, "course", courseID); return; }
-		const content = await fs.readFile(coursePath, "utf-8");
-		res.status(200).json(JSON.parse(content));
-	});
-
-	app.put("/api/v1/courses/:course", async (req, res) => {
-		const courseID = req.params.course;
-		const fields: Record<string, string> = {};
-
-		const title = req.body?.title;
-		if (title === undefined) fields.title = "required but missing";
-		else if (typeof title !== "string") fields.title = "expected a string";
-
-		const dept = req.body?.dept;
-		if (dept === undefined) fields.dept = "required but missing";
-		else if (typeof dept !== "string") fields.dept = "expected a string";
-
-		const code = req.body?.code;
-		if (code === undefined) fields.code = "required but missing";
-		else if (typeof code !== "string") fields.code = "expected a string";
-
-		if (Object.keys(fields).length > 0) { res.status(422).json({ error: "Validation failed", fields }); return; }
-
-		const coursePath = `${datadir}/${courseID}.json`;
-		const existed = await fileExists(coursePath);
-		const courseBody = {
-			id: courseID, title, dept, code,
-			links: { self: `/api/v1/courses/${courseID}`, sections: `/api/v1/courses/${courseID}/sections` },
-		};
-		await fs.writeFile(coursePath, JSON.stringify(courseBody, null, 2), "utf-8");
-		if (existed) { res.sendStatus(204); } else { res.status(201).json(courseBody); }
-	});
-
-	app.delete("/api/v1/courses/:course", async (req, res) => {
-		const courseID = req.params.course;
-		const coursePath = `${datadir}/${courseID}.json`;
-		if (!(await fileExists(coursePath))) { notFound(res, "course", courseID); return; }
-
-		const raw = await fs.readFile(coursePath, "utf-8");
-		const course = JSON.parse(raw);
-		const files = await fs.readdir(datadir);
-		const sectionFiles = files.filter((f) => isSectionFile(f, courseID));
-		await Promise.all(sectionFiles.map((f) => fs.unlink(`${datadir}/${f}`)));
-		await fs.unlink(coursePath);
-		res.status(200).json({ id: course.id, title: course.title, dept: course.dept, code: course.code, sections: sectionFiles.length });
-	});
+	app.use("/api/v1/courses", createCourseRouter(courseService));
 
 	app.get("/api/v1/courses/:course/sections", async (req, res) => {
 		const { course: courseID } = req.params;
