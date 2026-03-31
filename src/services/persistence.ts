@@ -118,6 +118,65 @@ export function createPersistence(datadir: string) {
 		await fs.unlink(path);
 	}
 
+	// ── Course helpers ──────────────────────────────────────────────
+
+	async function listCourses(): Promise<any[]> {
+		const files = await fs.readdir(datadir);
+		const courseFiles = files.filter((f) => isCourseFile(f)).sort();
+		const courses: any[] = [];
+		for (const file of courseFiles) {
+			const content = await fs.readFile(`${datadir}/${file}`, "utf-8");
+			courses.push(JSON.parse(content));
+		}
+		courses.sort((a, b) => String(a.id).localeCompare(String(b.id)));
+		return courses;
+	}
+
+	async function readCourse(courseID: string): Promise<any | null> {
+		const path = `${datadir}/${courseID}.json`;
+		if (!(await fileExists(path))) return null;
+		const content = await fs.readFile(path, "utf-8");
+		return JSON.parse(content);
+	}
+
+	async function saveCourse(
+		courseID: string,
+		body: { title: string; dept: string; code: string },
+	): Promise<{ created: boolean; body: any }> {
+		const path = `${datadir}/${courseID}.json`;
+		const existed = await fileExists(path);
+		const courseBody = {
+			id: courseID,
+			title: body.title,
+			dept: body.dept,
+			code: body.code,
+			links: {
+				self: `/api/v1/courses/${courseID}`,
+				sections: `/api/v1/courses/${courseID}/sections`,
+			},
+		};
+		await fs.writeFile(path, JSON.stringify(courseBody, null, 2), "utf-8");
+		return { created: !existed, body: courseBody };
+	}
+
+	async function deleteCourseWithSections(courseID: string): Promise<any | null> {
+		const path = `${datadir}/${courseID}.json`;
+		if (!(await fileExists(path))) return null;
+		const raw = await fs.readFile(path, "utf-8");
+		const course = JSON.parse(raw);
+		const files = await fs.readdir(datadir);
+		const sectionFiles = files.filter((f) => isSectionFile(f, courseID));
+		await Promise.all(sectionFiles.map((f) => fs.unlink(`${datadir}/${f}`)));
+		await fs.unlink(path);
+		return {
+			id: course.id,
+			title: course.title,
+			dept: course.dept,
+			code: course.code,
+			sections: sectionFiles.length,
+		};
+	}
+
 	// ── Dataset store ──────────────────────────────────────────────
 
 	async function readDatasets(): Promise<Record<string, DatasetRecord>> {
@@ -156,6 +215,10 @@ export function createPersistence(datadir: string) {
 		readFile,
 		writeFile,
 		removeFile,
+		listCourses,
+		readCourse,
+		saveCourse,
+		deleteCourseWithSections,
 		readDatasets,
 		writeDatasets,
 		newDatasetId,
