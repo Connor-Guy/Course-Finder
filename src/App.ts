@@ -8,6 +8,7 @@ import { Decimal } from "decimal.js";
 import { createCourseRepository } from "./repositories/courseRepository";
 import { createCourseService } from "./services/courseService";
 import { createCourseRouter } from "./routes/courseRoutes";
+import { AppError, NotFoundError, ValidationError } from "./middleware/errors";
 
 export type Application = ReturnType<typeof express>;
 
@@ -2056,6 +2057,18 @@ export async function createApp(config: AppConfig): Promise<Application> {
 	app.use((err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
 		if (err instanceof multer.MulterError) {
 			res.status(400).json({ error: "Invalid upload", message: err.message });
+			return;
+		}
+		if (err instanceof NotFoundError) {
+			res.status(404).json({ error: "Not found", message: err.message });
+			return;
+		}
+		if (err instanceof ValidationError) {
+			res.status(422).json({ error: "Validation failed", fields: err.fields });
+			return;
+		}
+		if (err instanceof AppError) {
+			res.status(err.statusCode).json({ error: err.name, message: err.message });
 			return;
 		}
 		next(err);
