@@ -17,7 +17,7 @@ export function createCourseService(repo: CourseRepository) {
 
 	async function saveCourse(
 		courseID: string,
-		input: { title: string; dept: string; code: string },
+		input: { title: string; dept: string; code: string }
 	): Promise<{ created: boolean; course: Course }> {
 		const existed = await repo.exists(courseID);
 		const course: Course = {
