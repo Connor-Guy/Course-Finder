@@ -71,11 +71,7 @@ export function validateSectionBody(req: Request, res: Response, next: NextFunct
 
 // ── Response helpers ────────────────────────────────────────────────
 
-export function notFound(
-	res: Response,
-	kind: "course" | "section" | "building" | "room" | "dataset",
-	id: string
-): void {
+export function notFound(res: Response, kind: "course" | "section" | "building" | "room" | "dataset", id: string): void {
 	res.status(404).json({
 		error: "Not found",
 		message: `no ${kind} with id '${id}'`,
