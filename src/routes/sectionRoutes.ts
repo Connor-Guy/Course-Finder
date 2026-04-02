@@ -1,11 +1,10 @@
 import { Router } from "express";
 import { createSectionController } from "../controllers/sectionController";
 import { validatePagination, validateSectionBody } from "../middleware/centralValidation";
-import { createSectionService } from "../services/sectionService";
+import type { SectionService } from "../services/sectionService";
 
-export function createSectionRoutes() {
+export function createSectionRoutes(service: SectionService) {
 	const router = Router();
-	const service = createSectionService();
 	const controller = createSectionController(service);
 
 	router.get("/api/v1/courses/:course/sections", validatePagination, controller.list);
