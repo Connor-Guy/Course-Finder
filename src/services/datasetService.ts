@@ -251,7 +251,6 @@ export function createDatasetService(repo: DatasetRepository) {
 						sections_modified: 0,
 					}
 				: {
-						files_total: 0,
 						buildings_total: 0,
 						buildings_processed: 0,
 						buildings_skipped: 0,

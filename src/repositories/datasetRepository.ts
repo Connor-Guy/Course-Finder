@@ -24,7 +24,6 @@ function courseOfferingsStatsForApi(stats: unknown): CourseOfferingsUploadStats 
 function facilitiesStatsForApi(stats: unknown): FacilitiesUploadStats {
 	const s = stats && typeof stats === "object" && !Array.isArray(stats) ? (stats as Record<string, unknown>) : {};
 	return {
-		files_total: statNum(s.files_total),
 		buildings_total: statNum(s.buildings_total),
 		buildings_processed: statNum(s.buildings_processed),
 		buildings_skipped: statNum(s.buildings_skipped),
