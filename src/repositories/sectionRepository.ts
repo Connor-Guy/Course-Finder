@@ -1,49 +1,47 @@
 import * as fs from "node:fs/promises";
 import type { Section, SectionBody } from "../models/section";
 
-const DATADIR = "./data";
-
-function coursePath(courseID: string): string {
-	return `${DATADIR}/${courseID}.json`;
-}
-
-function sectionPath(courseID: string, sectionID: string): string {
-	return `${DATADIR}/${courseID}.${sectionID}.json`;
-}
-
-async function fileExists(path: string): Promise<boolean> {
-	try {
-		await fs.access(path);
-		return true;
-	} catch {
-		return false;
+export function createSectionRepository(datadir: string) {
+	function coursePath(courseID: string): string {
+		return `${datadir}/${courseID}.json`;
 	}
-}
 
-function isSectionFile(file: string, courseID?: string): boolean {
-	const matchesShape =
-		file.endsWith(".json") &&
-		!file.endsWith(".building.json") &&
-		!file.endsWith(".room.json") &&
-		file !== "datasets.json" &&
-		file.split(".").length === 3;
+	function sectionPath(courseID: string, sectionID: string): string {
+		return `${datadir}/${courseID}.${sectionID}.json`;
+	}
 
-	return matchesShape && (courseID === undefined || file.startsWith(`${courseID}.`));
-}
+	async function fileExists(path: string): Promise<boolean> {
+		try {
+			await fs.access(path);
+			return true;
+		} catch {
+			return false;
+		}
+	}
 
-export function createSectionRepository() {
+	function isSectionFile(file: string, courseID?: string): boolean {
+		const matchesShape =
+			file.endsWith(".json") &&
+			!file.endsWith(".building.json") &&
+			!file.endsWith(".room.json") &&
+			file !== "datasets.json" &&
+			file.split(".").length === 3;
+
+		return matchesShape && (courseID === undefined || file.startsWith(`${courseID}.`));
+	}
+
 	return {
 		async courseExists(courseID: string): Promise<boolean> {
 			return fileExists(coursePath(courseID));
 		},
 
 		async listSections(courseID: string): Promise<Section[]> {
-			const files = await fs.readdir(DATADIR);
+			const files = await fs.readdir(datadir);
 			const sectionFiles = files.filter((f) => isSectionFile(f, courseID)).sort();
 
 			const sections: Section[] = [];
 			for (const file of sectionFiles) {
-				const content = await fs.readFile(`${DATADIR}/${file}`, "utf-8");
+				const content = await fs.readFile(`${datadir}/${file}`, "utf-8");
 				sections.push(JSON.parse(content) as Section);
 			}
 
@@ -64,7 +62,7 @@ export function createSectionRepository() {
 		async saveSection(
 			courseID: string,
 			sectionID: string,
-			body: SectionBody
+			body: SectionBody,
 		): Promise<{ created: boolean; section: Section }> {
 			const path = sectionPath(courseID, sectionID);
 			const existed = await fileExists(path);

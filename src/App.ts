@@ -12,6 +12,8 @@ import { createBuildingService } from "./services/buildingService";
 import { createRoomService } from "./services/roomService";
 import { createBuildingRouter } from "./routes/buildingRoutes";
 import { createSectionRoutes } from "./routes/sectionRoutes";
+import { createSectionRepository } from "./repositories/sectionRepository";
+import { createSectionService } from "./services/sectionService";
 import { createDatasetRepository } from "./repositories/datasetRepository";
 import { createDatasetService } from "./services/datasetService";
 import { createDatasetRouter } from "./routes/datasetRoutes";
@@ -34,6 +36,9 @@ export async function createApp(config: AppConfig): Promise<Application> {
 	const courseRepo = createCourseRepository(datadir);
 	const courseService = createCourseService(courseRepo);
 
+	const sectionRepo = createSectionRepository(datadir);
+	const sectionService = createSectionService(sectionRepo);
+
 	const buildingRepo = createBuildingRepository(datadir);
 	const roomRepo = createRoomRepository(datadir);
 	const buildingService = createBuildingService(buildingRepo);
@@ -55,7 +60,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 	});
 
 	app.use("/api/v1/courses", createCourseRouter(courseService));
-	app.use(createSectionRoutes());
+	app.use(createSectionRoutes(sectionService));
 
 	app.use("/api/v2/buildings", createBuildingRouter(buildingService, roomService));
 
