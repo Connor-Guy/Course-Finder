@@ -9,6 +9,11 @@ import { createCourseRepository } from "./repositories/courseRepository";
 import { createCourseService } from "./services/courseService";
 import { createCourseRouter } from "./routes/courseRoutes";
 import { AppError, NotFoundError, ValidationError } from "./middleware/errors";
+import { createBuildingRepository } from "./repositories/buildingRepository";
+import { createRoomRepository } from "./repositories/roomRepository";
+import { createBuildingService } from "./services/buildingService";
+import { createRoomService } from "./services/roomService";
+import { createBuildingRouter } from "./routes/buildingRoutes";
 import { createSectionRoutes } from "./routes/sectionRoutes";
 
 export type Application = ReturnType<typeof express>;
@@ -25,6 +30,11 @@ export async function createApp(config: AppConfig): Promise<Application> {
 
 	const courseRepo = createCourseRepository(datadir);
 	const courseService = createCourseService(courseRepo);
+
+	const buildingRepo = createBuildingRepository(datadir);
+	const roomRepo = createRoomRepository(datadir);
+	const buildingService = createBuildingService(buildingRepo);
+	const roomService = createRoomService(roomRepo, buildingService);
 
 	const upload = multer({
 		storage: multer.memoryStorage(),
@@ -1969,233 +1979,7 @@ export async function createApp(config: AppConfig): Promise<Application> {
 	app.use("/api/v1/courses", createCourseRouter(courseService));
 	app.use(createSectionRoutes());
 
-	app.put("/api/v2/buildings/:building", async (req, res) => {
-		const buildingID = req.params.building;
-		const fields = validateBuildingBody(req.body);
-		if (Object.keys(fields).length > 0) {
-			res.status(422).json({ error: "Validation failed", fields });
-			return;
-		}
-
-		const { name, address, lat, lon } = req.body;
-		const path = buildingPath(buildingID);
-		const existed = await fileExists(path);
-		const buildingBody: BuildingRecord = {
-			id: buildingID,
-			name,
-			address,
-			lat,
-			lon,
-			links: { self: `/api/v2/buildings/${buildingID}`, rooms: `/api/v2/buildings/${buildingID}/rooms` },
-		};
-		await fs.writeFile(path, JSON.stringify(buildingBody, null, 2), "utf-8");
-		if (existed) {
-			res.sendStatus(204);
-		} else {
-			res.status(201).json(buildingBody);
-		}
-	});
-
-	app.get("/api/v2/buildings", async (req, res) => {
-		const params: Record<string, string> = {};
-		const files = await fs.readdir(datadir);
-		const buildingFiles = files.filter((f) => isBuildingFile(f)).sort();
-
-		const limitRaw = req.query.limit;
-		const offsetRaw = req.query.offset;
-		const limitNum = limitRaw === undefined ? 100 : Number(limitRaw);
-		const offsetNum = offsetRaw === undefined ? 0 : Number(offsetRaw);
-
-		if (
-			limitRaw !== undefined &&
-			(typeof limitRaw !== "string" || !Number.isInteger(limitNum) || limitNum < 1 || limitNum > 5000)
-		) {
-			params.limit = "expected an integer between 1 and 5000";
-		}
-		if (offsetRaw !== undefined && (typeof offsetRaw !== "string" || !Number.isInteger(offsetNum) || offsetNum < 0)) {
-			params.offset = "expected an integer >= 0";
-		}
-		if (Object.keys(params).length > 0) {
-			res.status(400).json({ error: "Invalid request parameters", params });
-			return;
-		}
-
-		const buildings: BuildingRecord[] = [];
-		for (const file of buildingFiles) {
-			const content = await fs.readFile(`${datadir}/${file}`, "utf-8");
-			buildings.push(JSON.parse(content));
-		}
-		buildings.sort((a, b) => String(a.id).localeCompare(String(b.id)));
-		res
-			.status(200)
-			.json({
-				total: buildings.length,
-				limit: limitNum,
-				offset: offsetNum,
-				items: buildings.slice(offsetNum, offsetNum + limitNum),
-			});
-	});
-
-	app.get("/api/v2/buildings/:building", async (req, res) => {
-		const buildingID = req.params.building;
-		const path = buildingPath(buildingID);
-		if (!(await fileExists(path))) {
-			notFound(res, "building", buildingID);
-			return;
-		}
-		const content = await fs.readFile(path, "utf-8");
-		res.status(200).json(JSON.parse(content));
-	});
-
-	app.delete("/api/v2/buildings/:building", async (req, res) => {
-		const buildingID = req.params.building;
-		const path = buildingPath(buildingID);
-		if (!(await fileExists(path))) {
-			notFound(res, "building", buildingID);
-			return;
-		}
-		const raw = await fs.readFile(path, "utf-8");
-		const building = JSON.parse(raw);
-		const files = await fs.readdir(datadir);
-		const roomFiles = files.filter((f) => isRoomFile(f, buildingID));
-		await Promise.all(roomFiles.map((f) => fs.unlink(`${datadir}/${f}`)));
-		await fs.unlink(path);
-		res
-			.status(200)
-			.json({
-				id: building.id,
-				name: building.name,
-				address: building.address,
-				lat: building.lat,
-				lon: building.lon,
-				rooms: roomFiles.length,
-			});
-	});
-
-	app.put("/api/v2/buildings/:building/rooms/:room", async (req, res) => {
-		const buildingID = req.params.building;
-		const roomID = req.params.room;
-		if (!(await fileExists(buildingPath(buildingID)))) {
-			notFound(res, "building", buildingID);
-			return;
-		}
-
-		const fields = validateRoomBody(req.body, buildingID);
-		if (Object.keys(fields).length > 0) {
-			res.status(422).json({ error: "Validation failed", fields });
-			return;
-		}
-
-		const { building, number, type, furniture, href, seats } = req.body;
-		const path = roomPath(buildingID, roomID);
-		const existed = await fileExists(path);
-		const roomBody: RoomRecord = {
-			id: roomID,
-			building,
-			number,
-			type,
-			furniture,
-			href,
-			seats,
-			links: { self: `/api/v2/buildings/${buildingID}/rooms/${roomID}`, building: `/api/v2/buildings/${buildingID}` },
-		};
-		await fs.writeFile(path, JSON.stringify(roomBody, null, 2), "utf-8");
-		if (existed) {
-			res.sendStatus(204);
-		} else {
-			res.status(201).json(roomBody);
-		}
-	});
-
-	app.get("/api/v2/buildings/:building/rooms", async (req, res) => {
-		const buildingID = req.params.building;
-		if (!(await fileExists(buildingPath(buildingID)))) {
-			notFound(res, "building", buildingID);
-			return;
-		}
-
-		const params: Record<string, string> = {};
-		const files = await fs.readdir(datadir);
-		const roomFiles = files.filter((f) => isRoomFile(f, buildingID)).sort();
-
-		const limitRaw = req.query.limit;
-		const offsetRaw = req.query.offset;
-		const limitNum = limitRaw === undefined ? 100 : Number(limitRaw);
-		const offsetNum = offsetRaw === undefined ? 0 : Number(offsetRaw);
-
-		if (
-			limitRaw !== undefined &&
-			(typeof limitRaw !== "string" || !Number.isInteger(limitNum) || limitNum < 1 || limitNum > 5000)
-		) {
-			params.limit = "expected an integer between 1 and 5000";
-		}
-		if (offsetRaw !== undefined && (typeof offsetRaw !== "string" || !Number.isInteger(offsetNum) || offsetNum < 0)) {
-			params.offset = "expected an integer >= 0";
-		}
-		if (Object.keys(params).length > 0) {
-			res.status(400).json({ error: "Invalid request parameters", params });
-			return;
-		}
-
-		const rooms: RoomRecord[] = [];
-		for (const file of roomFiles) {
-			const content = await fs.readFile(`${datadir}/${file}`, "utf-8");
-			rooms.push(JSON.parse(content));
-		}
-		rooms.sort((a, b) => String(a.id).localeCompare(String(b.id)));
-		res
-			.status(200)
-			.json({
-				total: rooms.length,
-				limit: limitNum,
-				offset: offsetNum,
-				items: rooms.slice(offsetNum, offsetNum + limitNum),
-			});
-	});
-
-	app.get("/api/v2/buildings/:building/rooms/:room", async (req, res) => {
-		const buildingID = req.params.building;
-		const roomID = req.params.room;
-		if (!(await fileExists(buildingPath(buildingID)))) {
-			notFound(res, "building", buildingID);
-			return;
-		}
-		const path = roomPath(buildingID, roomID);
-		if (!(await fileExists(path))) {
-			notFound(res, "room", roomID);
-			return;
-		}
-		const content = await fs.readFile(path, "utf-8");
-		res.status(200).json(JSON.parse(content));
-	});
-
-	app.delete("/api/v2/buildings/:building/rooms/:room", async (req, res) => {
-		const buildingID = req.params.building;
-		const roomID = req.params.room;
-		if (!(await fileExists(buildingPath(buildingID)))) {
-			notFound(res, "building", buildingID);
-			return;
-		}
-		const path = roomPath(buildingID, roomID);
-		if (!(await fileExists(path))) {
-			notFound(res, "room", roomID);
-			return;
-		}
-		const raw = await fs.readFile(path, "utf-8");
-		const room = JSON.parse(raw);
-		await fs.unlink(path);
-		res
-			.status(200)
-			.json({
-				id: room.id,
-				building: room.building,
-				number: room.number,
-				type: room.type,
-				furniture: room.furniture,
-				href: room.href,
-				seats: room.seats,
-			});
-	});
+	app.use("/api/v2/buildings", createBuildingRouter(buildingService, roomService));
 
 	app.use((err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
 		if (err instanceof multer.MulterError) {
