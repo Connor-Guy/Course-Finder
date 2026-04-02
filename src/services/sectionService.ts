@@ -1,61 +1,39 @@
 import type { SectionBody } from "../models/section";
 import { createSectionRepository } from "../repositories/sectionRepository";
+import { NotFoundError } from "../middleware/errors";
 
 const repository = createSectionRepository();
 
 export function createSectionService() {
+	async function assertCourseExists(courseID: string): Promise<void> {
+		if (!(await repository.courseExists(courseID))) {
+			throw new NotFoundError("course", courseID);
+		}
+	}
+
 	return {
 		async listSections(courseID: string) {
-			if (!(await repository.courseExists(courseID))) {
-				return null;
-			}
-
+			await assertCourseExists(courseID);
 			return repository.listSections(courseID);
 		},
 
 		async getSection(courseID: string, sectionID: string) {
-			if (!(await repository.courseExists(courseID))) {
-				return {
-					courseMissing: true as const,
-					section: null,
-				};
-			}
-
+			await assertCourseExists(courseID);
 			const section = await repository.getSection(courseID, sectionID);
-			return {
-				courseMissing: false as const,
-				section,
-			};
+			if (!section) throw new NotFoundError("section", sectionID);
+			return section;
 		},
 
 		async saveSection(courseID: string, sectionID: string, body: SectionBody) {
-			if (!(await repository.courseExists(courseID))) {
-				return {
-					courseMissing: true as const,
-				};
-			}
-
-			const { created, section } = await repository.saveSection(courseID, sectionID, body);
-			return {
-				courseMissing: false as const,
-				created,
-				section,
-			};
+			await assertCourseExists(courseID);
+			return repository.saveSection(courseID, sectionID, body);
 		},
 
 		async deleteSection(courseID: string, sectionID: string) {
-			if (!(await repository.courseExists(courseID))) {
-				return {
-					courseMissing: true as const,
-					section: null,
-				};
-			}
-
+			await assertCourseExists(courseID);
 			const section = await repository.deleteSection(courseID, sectionID);
-			return {
-				courseMissing: false as const,
-				section,
-			};
+			if (!section) throw new NotFoundError("section", sectionID);
+			return section;
 		},
 	};
 }

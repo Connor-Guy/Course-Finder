@@ -1,5 +1,6 @@
 import type { Course } from "../models/course";
 import type { CourseRepository } from "../repositories/courseRepository";
+import { NotFoundError } from "../middleware/errors";
 
 export function createCourseService(repo: CourseRepository) {
 	async function listCourses(): Promise<Course[]> {
@@ -8,8 +9,10 @@ export function createCourseService(repo: CourseRepository) {
 		return courses;
 	}
 
-	async function getCourse(courseID: string): Promise<Course | null> {
-		return repo.findById(courseID);
+	async function getCourse(courseID: string): Promise<Course> {
+		const course = await repo.findById(courseID);
+		if (!course) throw new NotFoundError("course", courseID);
+		return course;
 	}
 
 	async function saveCourse(
@@ -31,9 +34,9 @@ export function createCourseService(repo: CourseRepository) {
 		return { created: !existed, course };
 	}
 
-	async function deleteCourse(courseID: string): Promise<{ course: Course; sectionsRemoved: number } | null> {
+	async function deleteCourse(courseID: string): Promise<{ course: Course; sectionsRemoved: number }> {
 		const course = await repo.findById(courseID);
-		if (!course) return null;
+		if (!course) throw new NotFoundError("course", courseID);
 		const sectionFiles = await repo.findSectionFiles(courseID);
 		await repo.removeSectionFiles(sectionFiles);
 		await repo.remove(courseID);
