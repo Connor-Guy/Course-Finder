@@ -69,11 +69,10 @@ export function validateSectionBody(req: Request, res: Response, next: NextFunct
 	next();
 }
 
-// ── Building body middleware ────────────────────────────────────────
+// ── Building validation rules (pure function) ─────────────────────
 
-export function validateBuildingBody(req: Request, res: Response, next: NextFunction): void {
+export function checkBuildingBody(body: any): Record<string, string> {
 	const fields: Record<string, string> = {};
-	const { body } = req;
 	if (body?.name === undefined) fields.name = "required but missing";
 	else if (typeof body.name !== "string") fields.name = "expected a string";
 	if (body?.address === undefined) fields.address = "required but missing";
@@ -82,19 +81,13 @@ export function validateBuildingBody(req: Request, res: Response, next: NextFunc
 	else if (typeof body.lat !== "number") fields.lat = "expected a number";
 	if (body?.lon === undefined) fields.lon = "required but missing";
 	else if (typeof body.lon !== "number") fields.lon = "expected a number";
-	if (Object.keys(fields).length > 0) {
-		res.status(422).json({ error: "Validation failed", fields });
-		return;
-	}
-	next();
+	return fields;
 }
 
-// ── Room body middleware ────────────────────────────────────────────
+// ── Room validation rules (pure function) ──────────────────────────
 
-export function validateRoomBody(req: Request, res: Response, next: NextFunction): void {
+export function checkRoomBody(body: any, parentBuildingID?: string): Record<string, string> {
 	const fields: Record<string, string> = {};
-	const { body } = req;
-	const parentBuildingID = req.params.building;
 	if (body?.building === undefined) fields.building = "required but missing";
 	else if (typeof body.building !== "string") fields.building = "expected a string";
 	else if (parentBuildingID !== undefined && body.building !== parentBuildingID) {
@@ -110,6 +103,24 @@ export function validateRoomBody(req: Request, res: Response, next: NextFunction
 	else if (typeof body.href !== "string") fields.href = "expected a string";
 	if (body?.seats === undefined) fields.seats = "required but missing";
 	else if (typeof body.seats !== "number" || body.seats < 0) fields.seats = "expected a number >= 0";
+	return fields;
+}
+
+// ── Building body middleware ────────────────────────────────────────
+
+export function validateBuildingBody(req: Request, res: Response, next: NextFunction): void {
+	const fields = checkBuildingBody(req.body);
+	if (Object.keys(fields).length > 0) {
+		res.status(422).json({ error: "Validation failed", fields });
+		return;
+	}
+	next();
+}
+
+// ── Room body middleware ────────────────────────────────────────────
+
+export function validateRoomBody(req: Request, res: Response, next: NextFunction): void {
+	const fields = checkRoomBody(req.body, req.params.building);
 	if (Object.keys(fields).length > 0) {
 		res.status(422).json({ error: "Validation failed", fields });
 		return;
