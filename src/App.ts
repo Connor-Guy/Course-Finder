@@ -61,24 +61,6 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		});
 	}
 
-	async function courseExists(datadir: string, courseID: string): Promise<boolean> {
-		try {
-			await fs.access(`${datadir}/${courseID}.json`);
-			return true;
-		} catch {
-			return false;
-		}
-	}
-
-	async function fileExists(path: string): Promise<boolean> {
-		try {
-			await fs.access(path);
-			return true;
-		} catch {
-			return false;
-		}
-	}
-
 	const TEAM_NUMBER = "077";
 
 	type GeoPoint = {
@@ -120,16 +102,6 @@ export async function createApp(config: AppConfig): Promise<Application> {
 		return `${datadir}/${buildingID}.${roomID}.room.json`;
 	}
 
-	function isCourseFile(file: string): boolean {
-		return (
-			file.endsWith(".json") &&
-			!file.endsWith(".building.json") &&
-			!file.endsWith(".room.json") &&
-			file !== "datasets.json" &&
-			file.split(".").length === 2
-		);
-	}
-
 	function isSectionFile(file: string, courseID?: string): boolean {
 		const matchesShape =
 			file.endsWith(".json") &&
@@ -138,10 +110,6 @@ export async function createApp(config: AppConfig): Promise<Application> {
 			file.split(".").length === 3;
 
 		return matchesShape && (courseID === undefined || file.startsWith(`${courseID}.`));
-	}
-
-	function isBuildingFile(file: string): boolean {
-		return file.endsWith(".building.json");
 	}
 
 	function isRoomFile(file: string, buildingID?: string): boolean {
