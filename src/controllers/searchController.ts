@@ -1,6 +1,5 @@
 import type { Request, Response, NextFunction } from "express";
 import type { SearchService } from "../services/searchService";
-import { TooManyResultsError } from "../middleware/errors";
 
 export function createSearchController(service: SearchService) {
 	return {
@@ -25,8 +24,8 @@ export function createSearchController(service: SearchService) {
 				const results = await service.executeV1Search(query);
 				res.status(200).json(results);
 			} catch (err: any) {
-				if (err instanceof TooManyResultsError) {
-					res.status(413).json({ error: "Too many results", message: err.message, limit: 5000 });
+				if (err?.status === 413) {
+					res.status(413).json({ error: "Too many results", message: err.message, limit: err.limit ?? 5000 });
 					return;
 				}
 				res.status(400).json({ error: "Invalid query", message: err?.message ?? String(err) });
@@ -57,8 +56,8 @@ export function createSearchController(service: SearchService) {
 				const results = await service.executeV2Search(kind, query);
 				res.status(200).json(results);
 			} catch (err: any) {
-				if (err instanceof TooManyResultsError) {
-					res.status(413).json({ error: "Too many results", message: err.message, limit: 5000 });
+				if (err?.status === 413) {
+					res.status(413).json({ error: "Too many results", message: err.message, limit: err.limit ?? 5000 });
 					return;
 				}
 				res.status(400).json({ error: "Invalid query", message: err?.message ?? String(err) });

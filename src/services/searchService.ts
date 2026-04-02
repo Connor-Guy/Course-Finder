@@ -8,7 +8,6 @@ import type {
 	TransformationPlan,
 	OrderPlan,
 } from "../models/search";
-import { TooManyResultsError } from "../middleware/errors";
 
 const RESULT_LIMIT = 5000;
 
@@ -416,7 +415,10 @@ export function createSearchService(repo: SearchRepository) {
 		);
 
 		if (!hasExplicitLimit && transformedRows.length > RESULT_LIMIT) {
-			throw new TooManyResultsError(transformedRows.length);
+			const err: any = new Error("Query would return more than 5000 results");
+			err.status = 413;
+			err.limit = RESULT_LIMIT;
+			throw err;
 		}
 
 		const sortedRows = sortRows(transformedRows, orderPlan === null ? null : (orderPlan as OrderPlan));
@@ -471,7 +473,10 @@ export function createSearchService(repo: SearchRepository) {
 		);
 
 		if (filteredRows.length > RESULT_LIMIT) {
-			throw new TooManyResultsError(filteredRows.length);
+			const err: any = new Error("Query would return more than 5000 results");
+			err.status = 413;
+			err.limit = RESULT_LIMIT;
+			throw err;
 		}
 
 		const sortedRows =
