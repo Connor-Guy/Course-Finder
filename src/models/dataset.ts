@@ -13,7 +13,6 @@ export type CourseOfferingsUploadStats = {
 };
 
 export type FacilitiesUploadStats = {
-	files_total: number;
 	buildings_total: number;
 	buildings_processed: number;
 	buildings_skipped: number;

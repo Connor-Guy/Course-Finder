@@ -10,6 +10,7 @@ import type {
 	GeoPoint,
 } from "../models/dataset";
 import { NotFoundError } from "../middleware/errors";
+import { checkBuildingBody, checkRoomBody } from "../middleware/centralValidation";
 
 const TEAM_NUMBER = "077";
 
@@ -171,40 +172,6 @@ function normalizeZipEntryPath(name: string): string {
 	return name.replace(/^\/+/, "").replace(/\\/g, "/");
 }
 
-// ── Building/room body validation (used during zip processing) ─────────
-
-function validateBuildingBody(body: any): Record<string, string> {
-	const fields: Record<string, string> = {};
-	if (body?.name === undefined) fields.name = "required but missing";
-	else if (typeof body.name !== "string") fields.name = "expected a string";
-	if (body?.address === undefined) fields.address = "required but missing";
-	else if (typeof body.address !== "string") fields.address = "expected a string";
-	if (body?.lat === undefined) fields.lat = "required but missing";
-	else if (typeof body.lat !== "number") fields.lat = "expected a number";
-	if (body?.lon === undefined) fields.lon = "required but missing";
-	else if (typeof body.lon !== "number") fields.lon = "expected a number";
-	return fields;
-}
-
-function validateRoomBody(body: any, parentBuildingID?: string): Record<string, string> {
-	const fields: Record<string, string> = {};
-	if (body?.building === undefined) fields.building = "required but missing";
-	else if (typeof body.building !== "string") fields.building = "expected a string";
-	else if (parentBuildingID !== undefined && body.building !== parentBuildingID) {
-		fields.building = "must match parent building in path";
-	}
-	if (body?.number === undefined) fields.number = "required but missing";
-	else if (typeof body.number !== "string") fields.number = "expected a string";
-	if (body?.type === undefined) fields.type = "required but missing";
-	else if (typeof body.type !== "string") fields.type = "expected a string";
-	if (body?.furniture === undefined) fields.furniture = "required but missing";
-	else if (typeof body.furniture !== "string") fields.furniture = "expected a string";
-	if (body?.href === undefined) fields.href = "required but missing";
-	else if (typeof body.href !== "string") fields.href = "expected a string";
-	if (body?.seats === undefined) fields.seats = "required but missing";
-	else if (typeof body.seats !== "number" || body.seats < 0) fields.seats = "expected a number >= 0";
-	return fields;
-}
 
 // ── Service factory ────────────────────────────────────────────────────
 
@@ -251,7 +218,6 @@ export function createDatasetService(repo: DatasetRepository) {
 						sections_modified: 0,
 					}
 				: {
-						files_total: 0,
 						buildings_total: 0,
 						buildings_processed: 0,
 						buildings_skipped: 0,
@@ -606,7 +572,7 @@ export function createDatasetService(repo: DatasetRepository) {
 					},
 				};
 
-				if (Object.keys(validateBuildingBody(nextBuilding)).length > 0) {
+				if (Object.keys(checkBuildingBody(nextBuilding)).length > 0) {
 					rec.stats.buildings_skipped += 1;
 					continue;
 				}
@@ -738,7 +704,7 @@ export function createDatasetService(repo: DatasetRepository) {
 						},
 					};
 
-					if (Object.keys(validateRoomBody(nextRoom, building.shortname)).length > 0) {
+					if (Object.keys(checkRoomBody(nextRoom, building.shortname)).length > 0) {
 						rec.stats.rooms_skipped += 1;
 						continue;
 					}
