@@ -1,44 +1,97 @@
-# CPSC 310 Project Repository
+# UBC Course Finder
 
-This repository contains starter code for the class project.
-Please keep your repository private.
+A full-stack web app for browsing and searching UBC departments, courses and course sections. Built with a partner as a course project at the University of British Columbia (Feb – Apr 2026).
 
-For information about the project, autotest, and the checkpoints, see the course webpage.
+## Features
 
-## Configuring your environment
+- Browse UBC departments and the courses each one offers
+- Look up a course and list its sections
+- Search for a specific department or course
+- Clear error messages when a resource doesn't exist or the input is invalid
 
-To start using this project, you need to get your development environment configured so that you can build and execute the code.
-To do this, follow these steps; the specifics of each step will vary based on your operating system:
+## Tech stack
 
-1. [Install git](https://git-scm.com/downloads) (v2.X). You should be able to execute `git --version` on the command line after installation is complete.
+| Layer | Technology |
+| --- | --- |
+| Frontend | HTML, CSS, JavaScript |
+| Backend | TypeScript, Node.js, Express |
+| Data | JSON files accessed through a repository layer |
+| Testing | Mocha, Chai, Supertest, nyc (coverage) |
+| Tooling | ESLint, Prettier |
 
-1. [Install Node (Current)](https://nodejs.org/en/download/) (Current: v24.X), which will also install NPM (you should be able to execute `node --version` and `npm --version` on the command line).
+## Architecture
 
-1. [Install Yarn](https://yarnpkg.com/en/docs/install) (1.22.X). You should be able to execute `yarn --version`.
+```
+Browser (HTML/CSS/JS)
+        │  HTTP
+        ▼
+Routes → Validation middleware → Controllers → Services → Repositories → JSON files
+                                                   │
+                                     typed errors → central error handler → HTTP response
+```
 
-1. Clone your repository by running `git clone REPO_URL` from the command line. You can get the REPO_URL by clicking on the green button on your project repository page on GitHub. Note that due to new department changes you can no longer access private git resources using https and a username and password. You will need to use either [an access token](https://help.github.com/en/github/authenticating-to-github/creating-a-personal-access-token-for-the-command-line) or [SSH](https://help.github.com/en/github/authenticating-to-github/adding-a-new-ssh-key-to-your-github-account).
+The backend uses a layered, feature-first structure. Each resource (courses, sections) has its own routes, controllers, services and repositories.
 
-## Project commands
+- **Routes** define paths and methods and attach validators.
+- **Validation middleware** checks requests before they reach the business logic.
+- **Controllers** handle HTTP concerns and call services.
+- **Services** hold the business logic and throw typed errors such as `NotFoundError`.
+- **Repositories** handle all reading and writing of data.
+- **A central error handler** turns typed errors into the right HTTP status codes, so error responses are consistent across endpoints.
 
-Once your environment is configured you need to further prepare the project's tooling and dependencies.
+## API
 
-In a terminal, navigate to your project directory (where you cloned this repo) and run:
+Every endpoint is versioned under `/api/v1`, so the response format can change in a future version without breaking existing clients. Responses include links to related resources (HATEOAS), so a client can move between departments and courses without hardcoding URLs.
 
-1. `yarn install` to download the packages specified in your project's *package.json* to the *node_modules* directory. You should only need to run this command once after cloning your repo.
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| GET | `/api/v1/orgs` | List all departments |
+| GET | `/api/v1/orgs/:orgId` | Get one department and its courses |
+| GET | `/api/v1/courses` | List courses |
+| GET | `/api/v1/courses/:course/sections` | List the sections of a course |
 
-1. `yarn build` to compile your project and check for formatting issues. You must run this command after making changes to your TypeScript files. If your project does not compile, or has formatting issues, it will not be accepted by AutoTest. Most formatting issues can be fixed automatically by running `yarn prettier:fix`.
+### Status codes
 
-1. `yarn test` to run the test suite.
-    - To also generate a coverage report, run `yarn cover`.
+| Code | Meaning |
+| --- | --- |
+| 200 | Request succeeded |
+| 400 | Request couldn't be parsed |
+| 404 | Department, course or section not found |
+| 422 | Request parsed, but the input failed validation |
 
-Optional: enable linting by removing the `.disabled` extension from the `eslint.config.mjs.disabled` filename, and using the `yarn build:lint` command instead of the `yarn build` command. The `yarn lint:check` command will inform you of lint errors in your code, some of which you may be able to automatically fix using the `yarn lint:fix` command.
+## Design decisions
 
-If you are curious, some of these commands are actually shortcuts defined in [package.json -> scripts](./package.json).
+- **Dependency injection:** repositories are passed into services (for example, `createCourseService(repo)`) and wired together in `App.ts`. This keeps the services easy to test and lets the storage be swapped out.
+- **Storage behind a repository layer:** only the repositories touch the JSON files, so moving to a database such as PostgreSQL would only change that one layer.
+- **Middleware-first validation:** shared validators reject bad input early. Checks that depend on stored data stay in the services.
+- **Typed errors with one central handler:** services stay free of HTTP details, and every endpoint reports errors the same way.
 
-## Running and testing from an IDE
+## Testing
 
-IntelliJ Ultimate should be automatically configured the first time you open the project (IntelliJ Ultimate is a free download through the [JetBrains student program](https://www.jetbrains.com/community/education/#students/)).
+Automated API tests cover:
 
-### License
+- Endpoint responses and status codes
+- Query parsing
+- Error cases (missing resources, invalid input)
 
-Licensing terms are specified in [LICENSE](LICENSE).
+## Running locally
+
+Requires Node.js 24.
+
+```bash
+npm install
+npm start      # starts the Express server
+npm test       # runs the test suite
+npm run cover  # runs the tests with a coverage report
+```
+
+Then open the frontend in the `frontend/` folder in your browser.
+
+## Limitations and next steps
+
+- **Storage:** JSON files can lose updates under concurrent writes and have no indexes or transactions. The next step is to move the data into PostgreSQL by changing only the repository layer.
+- **Deployment:** the app currently runs locally only. A possible setup is the frontend on AWS Amplify and the API on API Gateway + Lambda with RDS PostgreSQL (a JSON file wouldn't persist on Lambda).
+- **Features:** add pagination and search filters (such as course level or term) through query parameters.
+- **Testing:** add focused unit tests for service logic and run the tests automatically on every push (CI).
+
+
